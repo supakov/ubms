@@ -461,7 +461,7 @@
   "JSON with raw bytes and decoded frames": "JSON mit Rohbytes und dekodierten Frames",
   "Keep the screen on": "Bildschirm eingeschaltet lassen",
   "Language": "Sprache",
-  "Language, theme, refresh interval": "Sprache, Design, Aktualisierungsintervall",
+  "Language, theme, text size, refresh interval": "Sprache, Design, Textgröße, Aktualisierungsintervall",
   "Last 10 minutes": "Letzte 10 Minuten",
   "LCD buzzer release value (raw)": "LCD-Summer: Freigabewert (Rohwert)",
   "LCD buzzer trigger": "LCD-Summer: Auslöser",
@@ -1654,5 +1654,9 @@
   "Cell cutoff voltage": "Zell-Abschaltspannung",
   "Undercurrent protection": "Unterstromschutz",
   "Overvoltage protection": "Überspannungsschutz",
-  "Undervoltage protection": "Unterspannungsschutz"
+  "Undervoltage protection": "Unterspannungsschutz",
+  "Text size": "Textgröße",
+  "Smaller text fits more on a small screen, larger text is easier to read on a big one.": "Kleinere Schrift zeigt auf kleinen Bildschirmen mehr, größere ist auf großen Bildschirmen leichter zu lesen.",
+  "{percent}%": "{percent} %",
+  "{percent}% (default)": "{percent} % (Standard)"
 }

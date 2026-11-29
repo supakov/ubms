@@ -16,6 +16,7 @@ import {
   i18n,
   negotiateLocale,
   applyTheme,
+  applyTextScale,
   toast,
   t,
   downloadFile,
@@ -40,6 +41,7 @@ export const LANGUAGES = [
  * @typedef {Object} Prefs
  * @property {string} lang
  * @property {'auto'|'light'|'dark'} theme
+ * @property {number} textScale text size, one of TEXT_SCALES (1 is the browser's default size)
  * @property {number} pollMs
  * @property {boolean} keepAwake
  * @property {boolean} showAdvanced
@@ -90,6 +92,7 @@ export const LANGUAGES = [
 const DEFAULT_PREFS = /** @type {Prefs} */ ({
   lang: '',
   theme: 'auto',
+  textScale: 1,
   pollMs: 1000,
   keepAwake: true,
   showAdvanced: false,
@@ -112,6 +115,7 @@ const DEFAULT_PREFS = /** @type {Prefs} */ ({
 });
 
 /** Choices offered in the preferences. */
+export const TEXT_SCALES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 export const HISTORY_INTERVALS = [1000, 2000, 5000, 10000, 30000, 60000];
 export const HISTORY_RETENTION_DAYS = [0, 7, 30, 90, 365];
 
@@ -201,6 +205,7 @@ export class AppController {
     this.registry = new DriverRegistry(drivers);
     if (!prefs.demoDriver || !this.registry.get(prefs.demoDriver)) prefs.demoDriver = defaultDemoDriver();
     if (!selectionFits(this.registry, prefs)) prefs.selection = 'auto';
+    if (!TEXT_SCALES.includes(prefs.textScale)) prefs.textScale = 1;
     this.session = new BmsSession({ registry: this.registry, log: this.log, pollIntervalMs: prefs.pollMs });
     const tauri = isTauri();
     this.providers = {
@@ -243,6 +248,7 @@ export class AppController {
 
     i18n.setLocale(prefs.lang);
     applyTheme(prefs.theme);
+    applyTextScale(prefs.textScale);
     this.#wireSession();
     this.#setupHistory(tauri);
     if (typeof document !== 'undefined') {
@@ -435,6 +441,7 @@ export class AppController {
     this.store.set({ prefs });
     if (key === 'lang') i18n.setLocale(/** @type {string} */ (value));
     if (key === 'theme') applyTheme(/** @type {any} */ (value));
+    if (key === 'textScale') applyTextScale(/** @type {number} */ (value));
     if (key === 'pollMs') this.session.setPollInterval(/** @type {number} */ (value));
     if (key === 'logCapacity') this.log.capacity = /** @type {number} */ (value);
     if (key === 'keepAwake') this.#updateWakeLock();
@@ -446,6 +453,7 @@ export class AppController {
     this.storage.set('prefs', prefs);
     this.store.set({ prefs });
     applyTheme(prefs.theme);
+    applyTextScale(prefs.textScale);
     this.session.setPollInterval(prefs.pollMs);
     this.log.capacity = prefs.logCapacity;
     this.#updateWakeLock();

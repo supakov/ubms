@@ -364,7 +364,9 @@ function tickFormat(step) {
   return { month: 'short', day: 'numeric' };
 }
 
+/** Label size in CSS pixels at the browser's default root font size (16 px); see applyTextScale(). */
 const FONT_SIZE = 11;
+const DEFAULT_ROOT_PX = 16;
 const PROPS_THAT_REDRAW = ['series', 'from', 'to', 'unit', 'decimals', 'interval', 'height', 'zero', 'min', 'max', 'hidden', 'area', 'gutter'];
 /** A tap this close to the crosshair (CSS pixels) hides it on touch screens. */
 const TAP_HIDE_PX = 12;
@@ -372,6 +374,7 @@ const TAP_HIDE_PX = 12;
 /**
  * @typedef {Object} Theme
  * @property {string} font
+ * @property {number} fontSize label size in CSS pixels, follows the root font size
  * @property {string} text
  * @property {string} muted
  * @property {string} faint
@@ -598,7 +601,7 @@ export class UiChart extends UiElement {
     const redraw = () => this.redraw();
     this.__offLocaleDraw = i18n.onChange(redraw);
     this.__mo = new MutationObserver(redraw);
-    this.__mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'lang'] });
+    this.__mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-text-scale', 'lang'] });
     this.__mq = window.matchMedia?.('(prefers-color-scheme: dark)');
     this.__mq?.addEventListener?.('change', redraw);
     this.__mqHandler = redraw;
@@ -721,7 +724,7 @@ export class UiChart extends UiElement {
    * @param {number} height
    */
   exportLabelWidth(ctx, width, height) {
-    const theme = this.#theme();
+    const theme = this.#exportTheme();
     ctx.save();
     const top = this.legend && (this.series?.length ?? 0) > 1 ? this.#paintLegend(ctx, width, theme, false) : 0;
     const layout = this.#layout(ctx, width, height - top, theme, 2, 0);
@@ -743,7 +746,7 @@ export class UiChart extends UiElement {
    *   `gutter` property); see `exportLabelWidth()`
    */
   drawTo(ctx, x, y, width, height, { gutter = this.gutter } = {}) {
-    const theme = this.#theme();
+    const theme = this.#exportTheme();
     ctx.save();
     ctx.beginPath();
     ctx.rect(x, y, width, height);
@@ -756,7 +759,7 @@ export class UiChart extends UiElement {
     this.#paint(ctx, layout, theme);
     if (layout.empty) {
       ctx.fillStyle = theme.faint;
-      ctx.font = `${FONT_SIZE + 2}px ${theme.font}`;
+      ctx.font = `${theme.fontSize + 2}px ${theme.font}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(this.emptyText || t('No data'), width / 2, (height - top) / 2);
@@ -803,6 +806,11 @@ export class UiChart extends UiElement {
     return (this.__theme ?? this.#theme()).color(index, own);
   }
 
+  /** The theme with the default label size: an exported image looks the same at any text size. */
+  #exportTheme() {
+    return { ...this.#theme(), fontSize: FONT_SIZE };
+  }
+
   /** @returns {Theme} */
   #theme() {
     const cs = typeof getComputedStyle === 'function' ? getComputedStyle(this) : null;
@@ -824,10 +832,13 @@ export class UiChart extends UiElement {
     };
     const surface = resolve(prop('--ui-surface', '#ffffff'), '#ffffff');
     const dark = luminance(surface) < 0.45;
+    const rootPx = typeof document !== 'undefined' && cs ? Number.parseFloat(getComputedStyle(document.documentElement).fontSize) : NaN;
+    const fontSize = Math.round(FONT_SIZE * (rootPx > 0 ? rootPx / DEFAULT_ROOT_PX : 1) * 2) / 2;
     /** @type {Map<string, string>} */
     const cache = new Map();
     const theme = {
       font: prop('--ui-font', 'system-ui, sans-serif'),
+      fontSize,
       text: resolve(prop('--ui-text', dark ? '#e6ebf1' : '#18202b'), '#18202b'),
       muted: resolve(prop('--ui-text-muted', '#5b6878'), '#5b6878'),
       faint: resolve(prop('--ui-text-faint', '#8a96a5'), '#8a96a5'),
@@ -907,9 +918,9 @@ export class UiChart extends UiElement {
       from -= MINUTE / 2;
       to += MINUTE / 2;
     }
-    const unitH = this.unit ? FONT_SIZE + 7 : 6;
+    const unitH = this.unit ? theme.fontSize + 7 : 6;
     const top = unitH + 4;
-    const bottom = FONT_SIZE + 12;
+    const bottom = theme.fontSize + 12;
     const right = 12;
     const approxW = Math.max(20, width - 60);
     const buckets = Math.max(16, Math.round(approxW * Math.min(2, Math.max(1, pixelRatio))));
@@ -943,7 +954,7 @@ export class UiChart extends UiElement {
     if (isNum(this.min)) y.min = /** @type {number} */ (this.min);
     if (isNum(this.max)) y.max = /** @type {number} */ (this.max);
     y.ticks = y.ticks.filter((v) => v >= y.min - 1e-9 && v <= y.max + 1e-9);
-    ctx.font = `${FONT_SIZE}px ${theme.font}`;
+    ctx.font = `${theme.fontSize}px ${theme.font}`;
     const nf = numberFormat(i18n.locale, y.decimals);
     let labelW = 0;
     for (const v of y.ticks) labelW = Math.max(labelW, ctx.measureText(nf.format(v)).width);
@@ -970,7 +981,7 @@ export class UiChart extends UiElement {
     const span = L.hi - L.lo || 1;
     const yOf = (/** @type {number} */ v) => plot.y + plot.h - ((v - L.lo) / span) * plot.h;
     const locale = i18n.locale;
-    ctx.font = `${FONT_SIZE}px ${theme.font}`;
+    ctx.font = `${theme.fontSize}px ${theme.font}`;
     ctx.lineWidth = 1;
 
     // Unit above the y labels (an empty chart has no meaningful y axis).
@@ -978,7 +989,7 @@ export class UiChart extends UiElement {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText(this.unit, 2, FONT_SIZE + 1);
+      ctx.fillText(this.unit, 2, theme.fontSize + 1);
     }
 
     // Horizontal grid and y labels.
@@ -1103,10 +1114,10 @@ export class UiChart extends UiElement {
     const hidden = new Set(this.hidden ?? []);
     const items = (this.series ?? []).map((s, i) => ({ s, i })).filter(({ s }) => s && !hidden.has(s.id));
     if (!items.length) return 0;
-    ctx.font = `600 ${FONT_SIZE}px ${theme.font}`;
+    ctx.font = `600 ${theme.fontSize}px ${theme.font}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const rowH = FONT_SIZE + 8;
+    const rowH = theme.fontSize + 8;
     let x = 2;
     let row = 0;
     for (const { s, i } of items) {

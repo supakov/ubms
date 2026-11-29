@@ -469,7 +469,7 @@
   "JSON with raw bytes and decoded frames": "JSON із необробленими байтами й декодованими кадрами",
   "Keep the screen on": "Не вимикати екран",
   "Language": "Мова",
-  "Language, theme, refresh interval": "Мова, тема, інтервал оновлення",
+  "Language, theme, text size, refresh interval": "Мова, тема, розмір тексту, інтервал оновлення",
   "Last 10 minutes": "Останні 10 хвилин",
   "LCD buzzer release value (raw)": "Поріг вимкнення звукового сигналу LCD (необроблене значення)",
   "LCD buzzer trigger": "Умова спрацювання звукового сигналу LCD",
@@ -1666,5 +1666,9 @@
   "Cell cutoff voltage": "Напруга відсічки елемента",
   "Undercurrent protection": "Захист від заниженого струму",
   "Overvoltage protection": "Захист від перенапруги",
-  "Undervoltage protection": "Захист від зниженої напруги"
+  "Undervoltage protection": "Захист від зниженої напруги",
+  "Text size": "Розмір тексту",
+  "Smaller text fits more on a small screen, larger text is easier to read on a big one.": "Дрібний текст вміщує більше на маленькому екрані, великий легше читати на великому.",
+  "{percent}%": "{percent} %",
+  "{percent}% (default)": "{percent} % (типово)"
 }

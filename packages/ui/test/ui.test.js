@@ -5,7 +5,7 @@ import { Store, shallowEqual } from '../src/store.js';
 import { HashRouter } from '../src/router.js';
 import { createStorage } from '../src/storage.js';
 import { lightDismiss } from '../src/components/overlays.js';
-import { applyTheme } from '../src/theme.js';
+import { applyTheme, applyTextScale, globalCss } from '../src/theme.js';
 import { UiNav } from '../src/components/nav.js';
 
 test('i18n: English keys, fallback, context, plurals and numbers', () => {
@@ -71,6 +71,34 @@ test('applyTheme keeps the browser UI color in step with the system scheme in au
     delete g.document;
     delete g.window;
   }
+});
+
+test('applyTextScale sets the root font size as a share of the default, 1 removes it', () => {
+  /** @type {Map<string, string>} */
+  const props = new Map();
+  /** @type {any} */
+  const root = { dataset: {}, style: { setProperty: (/** @type {string} */ k, /** @type {string} */ v) => props.set(k, v), removeProperty: (/** @type {string} */ k) => props.delete(k) } };
+  const g = /** @type {any} */ (globalThis);
+  g.document = { documentElement: root };
+  try {
+    applyTextScale(1.15);
+    assert.equal(props.get('font-size'), '115%');
+    assert.equal(root.dataset.textScale, '1.15', 'charts redraw on this attribute');
+    applyTextScale(0.8);
+    assert.equal(props.get('font-size'), '80%');
+    applyTextScale(1);
+    assert.equal(props.has('font-size'), false);
+    assert.equal('textScale' in root.dataset, false);
+    for (const bad of [NaN, -1, 0, /** @type {any} */ ('1.3'), undefined]) {
+      applyTextScale(1.5);
+      applyTextScale(/** @type {any} */ (bad));
+      assert.equal(props.has('font-size'), false, `${bad} restores the default`);
+    }
+  } finally {
+    delete g.document;
+  }
+  // The body size is in rem as well, so it follows the root size too.
+  assert.match(globalCss, /body \{[^}]*font-size: [\d.]+rem;/);
 });
 
 test('ui-nav: brand icon only when set, a translatable landmark name', () => {

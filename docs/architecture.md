@@ -231,8 +231,8 @@ Details and measurements: [decisions/0011-history-and-charts.md](decisions/0011-
 
 ## Persistence
 
-Preferences (language, theme, poll interval, log size, last selections, history and chart
-choices) and the list of recent devices are stored in `localStorage` under the `ubms:` namespace,
+Preferences (language, theme, text size, poll interval, log size, last selections, history and
+chart choices) and the list of recent devices are stored in `localStorage` under the `ubms:` namespace,
 through a guarded wrapper that falls back to memory when storage is blocked. The reading history
 is stored per device: in IndexedDB (`ubms-history`) in the browser, in files in the desktop app
 (next to a portable app, otherwise in the user profile). Nothing leaves the device.

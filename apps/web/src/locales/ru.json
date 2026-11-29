@@ -469,7 +469,7 @@
   "JSON with raw bytes and decoded frames": "JSON с сырыми байтами и расшифрованными кадрами",
   "Keep the screen on": "Не выключать экран",
   "Language": "Язык",
-  "Language, theme, refresh interval": "Язык, тема, интервал обновления",
+  "Language, theme, text size, refresh interval": "Язык, тема, размер текста, интервал обновления",
   "Last 10 minutes": "Последние 10 минут",
   "LCD buzzer release value (raw)": "Порог сброса зуммера LCD (сырое значение)",
   "LCD buzzer trigger": "Условие срабатывания зуммера LCD",
@@ -1666,5 +1666,9 @@
   "Cell cutoff voltage": "Напряжение отсечки элемента",
   "Undercurrent protection": "Защита от пониженного тока",
   "Overvoltage protection": "Защита от перенапряжения",
-  "Undervoltage protection": "Защита от пониженного напряжения"
+  "Undervoltage protection": "Защита от пониженного напряжения",
+  "Text size": "Размер текста",
+  "Smaller text fits more on a small screen, larger text is easier to read on a big one.": "Мелкий текст вмещает больше на маленьком экране, крупный легче читать на большом.",
+  "{percent}%": "{percent} %",
+  "{percent}% (default)": "{percent} % (по умолчанию)"
 }

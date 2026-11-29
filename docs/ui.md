@@ -26,7 +26,7 @@ after disconnecting it returns to Connect (Charts and Log stay open).
 | `#/settings/<group>` | Settings group | Fields with limits and help; pending changes are highlighted, validated (field limits and cross-field rules) and applied in one batch after a confirmation that lists old and new values. Each field shows whether the device confirmed the value. Actions (restart, reset, calibration) need confirmation. |
 | `#/info` | Device information | Identity reported by the device and connection details (GATT service and characteristics or port and baud rate, traffic counters). |
 | `#/log` | Protocol log | Live list with filters (sent, raw received, frames, events, warnings, errors, debug), text or hex search, pause, expandable entries (hex dump, decoded fields, copy), export JSON or text, open saved logs. |
-| `#/prefs` | Preferences | Language, theme, refresh interval, keep screen on, advanced settings; history: save on or off, recording interval, how long to keep it, storage location; log size, reset. |
+| `#/prefs` | Preferences | Language, theme, text size (80 to 150 %, scales every rem size and the chart labels), refresh interval, keep screen on, advanced settings; history: save on or off, recording interval, how long to keep it, storage location; log size, reset. |
 | `#/plugins` | Plugins | Desktop app only (linked from More): security note, plugin folders, loaded plugins with their drivers, files that were not loaded with the reason. In the browser the view only says that plugins need the desktop app. See [plugins.md](plugins.md). |
 | `#/more` | More | Device information, preferences, log, plugins (desktop app), disconnect, about. |
 

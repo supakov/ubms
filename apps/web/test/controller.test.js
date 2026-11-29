@@ -19,7 +19,18 @@ const toasts = [];
 // Installed after the controller module (and Lit) is loaded: toast() then finds this toaster.
 /** @type {any} */ (globalThis).document = {
   visibilityState: 'hidden',
-  documentElement: { dataset: {} },
+  documentElement: {
+    dataset: {},
+    style: {
+      fontSize: '',
+      setProperty(/** @type {string} */ k, /** @type {string} */ v) {
+        if (k === 'font-size') this.fontSize = v;
+      },
+      removeProperty(/** @type {string} */ k) {
+        if (k === 'font-size') this.fontSize = '';
+      },
+    },
+  },
   addEventListener() {},
   querySelector: (/** @type {string} */ sel) =>
     sel === 'ui-toaster' ? { show: (/** @type {string} */ message, /** @type {any} */ o) => toasts.push({ message, tone: o?.tone }) } : null,
@@ -108,6 +119,27 @@ test('reset preferences keeps the language after a restart', () => {
   const next = new AppController();
   assert.equal(next.state.prefs.lang, 'de');
   assert.equal(next.state.prefs.pollMs, 1000);
+});
+
+test('the text size applies at once, survives a restart and returns to the default on reset', () => {
+  const root = /** @type {any} */ (globalThis).document.documentElement;
+  const c = new AppController();
+  assert.equal(c.state.prefs.textScale, 1);
+  c.setPref('textScale', 1.3);
+  assert.equal(root.style.fontSize, '130%');
+  assert.equal(root.dataset.textScale, '1.3');
+  const next = new AppController();
+  assert.equal(next.state.prefs.textScale, 1.3);
+  next.resetPrefs();
+  assert.equal(next.state.prefs.textScale, 1);
+  assert.equal(root.style.fontSize, '');
+  assert.equal(root.dataset.textScale, undefined);
+  // A stored size the preferences do not offer falls back to the default.
+  next.setPref('textScale', 7);
+  const third = new AppController();
+  assert.equal(third.state.prefs.textScale, 1);
+  assert.equal(root.style.fontSize, '');
+  third.resetPrefs();
 });
 
 test('Recent devices keep no Web Serial port whose id is valid for this page only', () => {

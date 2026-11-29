@@ -1,6 +1,6 @@
 import { html, css, nothing } from 'lit';
 import { UiElement, define, sharedStyles, StoreController, icon, t, i18n, confirmDialog } from '@ubms/ui';
-import { LANGUAGES, HISTORY_INTERVALS, HISTORY_RETENTION_DAYS } from '../controller.js';
+import { LANGUAGES, TEXT_SCALES, HISTORY_INTERVALS, HISTORY_RETENTION_DAYS } from '../controller.js';
 
 export class ViewPrefs extends UiElement {
   static properties = { ctrl: { attribute: false } };
@@ -18,10 +18,17 @@ export class ViewPrefs extends UiElement {
       }
       .item {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 14px;
         padding: 12px 16px;
         border-top: 1px solid var(--ui-border);
+      }
+      /* A control that wraps to its own line stays on the right. */
+      .item > select,
+      .item > ui-switch,
+      .item > .btn {
+        margin-left: auto;
       }
       .item:first-child {
         border-top: 0;
@@ -30,8 +37,10 @@ export class ViewPrefs extends UiElement {
         flex: none;
         color: var(--ui-text-muted);
       }
+      /* In em, so with a large text size on a narrow screen the control moves below the text
+         instead of squeezing it into a narrow column. */
       .txt {
-        flex: 1;
+        flex: 1 1 8em;
         min-width: 0;
       }
       .title {
@@ -110,6 +119,19 @@ export class ViewPrefs extends UiElement {
             label=${t('Theme')}
             @change=${(/** @type {any} */ e) => set('theme', e.detail.value)}
           ></ui-segmented>
+        </div>
+        <div class="item">
+          ${icon('text')}
+          <div class="txt">
+            <div class="title">${t('Text size')}</div>
+            <div class="sub">${t('Smaller text fits more on a small screen, larger text is easier to read on a big one.')}</div>
+          </div>
+          <select aria-label=${t('Text size')} @change=${(/** @type {any} */ e) => set('textScale', Number(e.target.value))}>
+            ${TEXT_SCALES.map((s) => {
+              const percent = i18n.formatNumber(s * 100, { decimals: 0 });
+              return html`<option value=${s} .selected=${p.textScale === s}>${s === 1 ? t('{percent}% (default)', { percent }) : t('{percent}%', { percent })}</option>`;
+            })}
+          </select>
         </div>
       </div>
 

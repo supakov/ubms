@@ -151,6 +151,42 @@ function callRecorder() {
   return { ctx: /** @type {any} */ (ctx), calls };
 }
 
+test('an exported chart keeps the default label size at any text size', () => {
+  const g = /** @type {any} */ (globalThis);
+  const saved = { document: g.document, getComputedStyle: g.getComputedStyle };
+  const root = {};
+  g.document = { documentElement: root, createElement: () => ({ getContext: () => null }) };
+  g.getComputedStyle = (/** @type {any} */ el) => ({ fontSize: el === root ? '24px' : '16px', getPropertyValue: () => '' });
+  try {
+    const from = 1_700_000_000_000;
+    const chart = new UiChart();
+    chart.series = [
+      { id: 'u', label: 'Voltage', points: Array.from({ length: 31 }, (_, i) => ({ t: from + i * 10_000, v: 52 + i * 0.01 })) },
+      { id: 'i', label: 'Current', points: Array.from({ length: 31 }, (_, i) => ({ t: from + i * 10_000, v: -5 + i })) },
+    ];
+    chart.unit = 'V';
+    chart.legend = true;
+    /** @type {string[]} */
+    const fonts = [];
+    const ctx = new Proxy(/** @type {Record<string | symbol, any>} */ ({ measureText: (/** @type {string} */ s) => ({ width: String(s).length * 6 }) }), {
+      get: (t, k) => (k in t ? t[k] : () => {}),
+      set: (t, k, v) => {
+        if (k === 'font') fonts.push(v);
+        t[k] = v;
+        return true;
+      },
+    });
+    chart.drawTo(/** @type {any} */ (ctx), 0, 0, 600, 220);
+    assert.ok(fonts.length >= 2, fonts.join(' | '));
+    for (const f of fonts) assert.match(f, /(^| )11px /, f);
+  } finally {
+    if (saved.document === undefined) delete g.document;
+    else g.document = saved.document;
+    if (saved.getComputedStyle === undefined) delete g.getComputedStyle;
+    else g.getComputedStyle = saved.getComputedStyle;
+  }
+});
+
 test('ui-chart fills the area toward zero, also when every value is negative', () => {
   const from = 1_700_000_000_000;
   const to = from + 300_000;

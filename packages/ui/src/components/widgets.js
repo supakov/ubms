@@ -169,7 +169,10 @@ export class UiRing extends UiElement {
     const v = Math.max(0, Math.min(100, Number.isFinite(this.value) ? this.value : 0));
     const color =
       this.tone === 'danger' ? 'var(--ui-danger)' : this.tone === 'warn' ? 'var(--ui-warn)' : this.tone === 'ok' ? 'var(--ui-ok)' : 'var(--ui-primary)';
-    return html`<svg width=${this.size} height=${this.size} viewBox="0 0 ${this.size} ${this.size}" style="--ring-color:${color}">
+    // `size` is in CSS pixels at the default text size; the ring grows and shrinks with the text
+    // inside it (rem), see applyTextScale().
+    const rem = `${this.size / 16}rem`;
+    return html`<svg width=${this.size} height=${this.size} viewBox="0 0 ${this.size} ${this.size}" style="--ring-color:${color};width:${rem};height:${rem}">
         <circle class="track" cx=${this.size / 2} cy=${this.size / 2} r=${r} fill="none" stroke-width=${this.thickness}></circle>
         <circle
           class="bar"

@@ -2,7 +2,7 @@ export { createI18n, i18n, t, msg, interpolate, negotiateLocale } from './i18n.j
 export { Store, StoreController, shallowEqual } from './store.js';
 export { createStorage } from './storage.js';
 export { HashRouter } from './router.js';
-export { applyGlobalStyles, applyTheme, sharedStyles, globalCss } from './theme.js';
+export { applyGlobalStyles, applyTheme, applyTextScale, sharedStyles, globalCss } from './theme.js';
 export { icon, iconNames } from './icons.js';
 export { UiElement, define } from './element.js';
 export { UiNav } from './components/nav.js';

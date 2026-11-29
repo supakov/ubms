@@ -255,6 +255,10 @@ const desktop = { width: 1366, height: 860, mobile: false };
 const hasText = (s) =>
   `(() => { const walk = (n) => { if (n.shadowRoot && walk(n.shadowRoot)) return true; for (const c of n.children ?? []) if (walk(c)) return true; return (n.textContent ?? '').includes(${JSON.stringify(s)}); }; return walk(document.querySelector('ubms-app')); })()`;
 
+/** The root font size after a text size change (CSS pixels), and no page wide horizontal scroll. */
+const textSizeIs = (/** @type {number} */ px) =>
+  `(getComputedStyle(document.documentElement).fontSize === '${px}px' && document.documentElement.scrollWidth <= innerWidth + 1)`;
+
 /** Write one plain number setting through the app controller, check the read-back, restore it. */
 const writeCheck = `(async () => {
   const c = window.ubms;
@@ -404,6 +408,39 @@ const scenarios = [
   ],
   ['connect-desktop-dark', { ...desktop, dark: true, hash: '/connect', steps: [{ shot: 'connect-desktop-dark' }] }],
   ['prefs-phone', { ...phone, hash: '/prefs', steps: [{ shot: 'prefs-phone' }] }],
+  [
+    'text-size-phone',
+    {
+      ...phone,
+      hash: '/prefs',
+      steps: [
+        { eval: `(window.ubms.setPref('textScale', 1.5), true)`, shot: 'text-150-prefs-phone' },
+        { eval: textSizeIs(24) },
+        { eval: fixture, hash: '/overview', shot: 'text-150-overview-phone' },
+        { hash: '/cells', shot: 'text-150-cells-phone' },
+        { hash: '/more', shot: 'text-150-more-phone' },
+        { eval: textSizeIs(24) },
+        { eval: `(window.ubms.setPref('textScale', 0.8), true)`, hash: '/overview', shot: 'text-80-overview-phone' },
+        { eval: textSizeIs(12.8) },
+        { eval: `(window.ubms.setPref('textScale', 1), true)` },
+      ],
+    },
+  ],
+  [
+    'text-size-desktop',
+    {
+      ...desktop,
+      hash: '/prefs',
+      steps: [
+        { eval: `(window.ubms.setPref('textScale', 1.5), true)`, shot: 'text-150-prefs-desktop' },
+        { eval: fixture, hash: '/overview', shot: 'text-150-overview-desktop' },
+        { eval: textSizeIs(24) },
+        { eval: `(window.ubms.setPref('textScale', 0.8), true)`, shot: 'text-80-overview-desktop' },
+        { eval: textSizeIs(12.8) },
+        { eval: `(window.ubms.setPref('textScale', 1), true)` },
+      ],
+    },
+  ],
   [
     'fixture-phone',
     { ...phone, hash: '/connect', steps: [{ eval: fixture, hash: '/overview', shot: 'fixture-overview-phone' }, { hash: '/cells', shot: 'fixture-cells-phone' }] },
@@ -580,8 +617,11 @@ const scenarios = [
         { eval: `window.ubms.historyStore.list().then((l) => !l.some((d) => d.meta?.driverId === 'jk-ble'))` },
         { eval: `(window.ubms.setPref('theme', 'dark'), window.ubms.setPref('chartCells', 'all'), true)`, wait: 900, shot: 'charts-demo-phone-dark' },
         { eval: chartsDrawn(3) },
+        // The chart labels follow the text size.
+        { eval: `(window.ubms.setPref('textScale', 1.5), true)`, wait: 900, shot: 'charts-demo-phone-text-150' },
+        { eval: chartsDrawn(3) },
         {
-          eval: `(window.ubms.setPref('theme', 'auto'), window.ubms.setPref('chartCells', 'summary'), window.ubms.setPref('historyIntervalMs', 2000), window.ubms.setPref('chartRange', '15m'), true)`,
+          eval: `(window.ubms.setPref('theme', 'auto'), window.ubms.setPref('textScale', 1), window.ubms.setPref('chartCells', 'summary'), window.ubms.setPref('historyIntervalMs', 2000), window.ubms.setPref('chartRange', '15m'), true)`,
         },
       ],
     },

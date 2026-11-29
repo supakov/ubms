@@ -83,7 +83,7 @@ body {
   background: var(--ui-bg);
   color: var(--ui-text);
   font-family: var(--ui-font);
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -131,6 +131,26 @@ export function applyTheme(mode) {
     });
   }
   updateThemeColor();
+}
+
+/**
+ * Scale all text of the page. Text sizes of the kit are in rem, so the root font size, as a share
+ * of the browser's default size, scales every one of them (the browser setting still counts).
+ * Charts read the root size too and redraw on the `data-text-scale` attribute. 1, or anything
+ * that is not a positive number, restores the default.
+ * @param {number} scale
+ */
+export function applyTextScale(scale) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const s = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1;
+  if (s === 1) {
+    root.style?.removeProperty('font-size');
+    delete root.dataset.textScale;
+  } else {
+    root.style?.setProperty('font-size', `${Math.round(s * 1000) / 10}%`);
+    root.dataset.textScale = String(s);
+  }
 }
 
 /**

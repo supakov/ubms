@@ -268,15 +268,13 @@ frame type `0x10`.
 
 ### 3.3 Embedded key table (KEYDATA)
 
-* Location: HA eflib/keydata.py#L10-L892 (base64 literal, `get8bytes(pos)` at #L6-L7);
-  identical copy as `login_key.bin` generator in REV util/login_key_gen.py; TypeScript copy in
-  ARS src/protocol/keydata.ts; C copies in KO components/ecoflow_ble/keydata.cpp and LK src/keydata.cpp.
+* Origin: embedded in the EcoFlow Android app; the same table for every device.
 * Size: 65,280 bytes (= 255 rows x 256 bytes). SHA-256
   `3d1ba59b40c46bc86ba35fa231a3db196b448bbdfb1635c88ddd42f24abd4b2a`, MD5
-  `7b670dee9677ca6dff5285656484dfa9` (computed from HA and REV copies, identical).
-* The bytes are not repeated here (section 11); the hashes identify a copy.
-* Origin: extracted from the EcoFlow Android app (REV README.md#L779-L789). It is the same for
-  every device. Licence of the containing files: Apache-2.0 (HA, REV).
+  `7b670dee9677ca6dff5285656484dfa9` (two independent copies, identical).
+* This document neither repeats the bytes nor points to where copies are stored. The desktop app
+  reads the table from the key file `ecoflow-key-table.bin` (section 11,
+  [key-files.md](../key-files.md)); the hashes identify a correct copy.
 
 ### 3.4 Cipher
 

@@ -131,12 +131,12 @@ EBOX* EL1* EL2* EL3* EP2* EP5* EP6* EP7* EP8* Handsfree* PBOX* PR1* PR3*`
 EP2000 Handsfree PR30 PR100 PBOX` (`boromisp/bluetti-ble-web/src/proto.js#L99-L100`).
 
 **Manufacturer data**: key (company id) `0x4C42` (the bytes `42 4C` = "BL"), value begins with the
-rest of an ASCII marker (`j4m3z0r/bluetti-monitor/CLAUDE.md#L37-L39`,
-`nhurman/bluetti_mqtt/bluetti_mqtt/bluetooth/encryption.py#L75-L97`). Full markers:
+rest of an ASCII marker (`j4m3z0r/bluetti-monitor/CLAUDE.md#L37-L39`, bluetti-mac
+`Protocol.swift#L131-L145`). Full markers:
 
 | Marker (hex) | ASCII | Meaning | Sources |
 |---|---|---|---|
-| `424c5545545449` | `BLUETTI` | plaintext | nhurman `encryption.py#L75-L97`, bluetti-mac `Protocol.swift#L131-L145`, bluetti-gnome `lib/protocol.js#L74-L84` |
+| `424c5545545449` | `BLUETTI` | plaintext | bluetti-mac `Protocol.swift#L131-L145`, bluetti-gnome `lib/protocol.js#L74-L84`, nhurman |
 | `424c5545545446` | `BLUETTF` | encrypted (ESP32 IoT module) | same; real AC180 in issue #120 |
 | `424c5545545445` | `BLUETTE` | encrypted per bluetti-mac/gnome; nhurman labels it "encrypted" but does **not** treat it as encrypted (`is_device_using_encryption` checks only `BLUETTF`) | contradiction, section 7 |
 
@@ -358,18 +358,13 @@ driver this means: everything is computable offline.
 
 ### 4.2 Constants
 
-All three values are static and identical in four independent code bases:
-`Patrick762/bluetti-bt-lib/bluetti_bt_lib/bluetooth/encryption.py#L17-L20`,
-`nhurman/bluetti_mqtt/bluetti_mqtt/bluetooth/encryption.py#L75-L97`,
-`boromisp/bluetti-ble-web/src/proto.js#L64-L67`,
-`x3ccd4828/bluetti-encryption/src/lib.rs#L33-L36`. Origin: the BLUETTI Android app
-(`ConnConstantsV2.LOCAL_AES_KEY`, decompiled excerpt in issue #120).
-
-The values are not repeated here: they were extracted from the vendor app, and ubms does not
-implement the encrypted layer (section 9). The sources above list them: `LOCAL_AES_KEY` (16 bytes,
-XORed with the challenge MD5 to make the temporary key), `PRIVATE_KEY_L1` (a P-256 scalar that
-signs the host's ephemeral public key) and `PUBLIC_KEY_K2` (the P-256 public key that verifies the
-device's signature).
+Three static values take part. They come from the BLUETTI Android app, are the same for every
+unit and agree in four independent implementations of the encrypted layer (section 0). This
+document neither repeats them nor points to where they are stored, because they were extracted
+from the vendor app; ubms does not implement the encrypted layer (section 9). Their roles:
+`LOCAL_AES_KEY` (16 bytes, XORed with the challenge MD5 to make the temporary key),
+`PRIVATE_KEY_L1` (a P-256 scalar that signs the host's ephemeral public key) and `PUBLIC_KEY_K2`
+(the P-256 public key that verifies the device's signature).
 
 ### 4.3 Key exchange frames ("2A2A" frames)
 

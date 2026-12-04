@@ -256,5 +256,6 @@ The Tauri 2 app in `apps/desktop` loads `apps/web` unchanged. Only the transport
 differ: `TauriBleProvider` and `TauriSerialProvider` (`packages/transport/src/tauri.js`)
 implement the same device handle and Link interfaces on top of the Rust commands of
 `apps/desktop/src-tauri` (bluest for Bluetooth LE, serialport for serial ports). The Rust side
-also stores the chart history in files and reads the plugin folder ([plugins.md](plugins.md)).
+also stores the chart history in files and reads the plugin folder ([plugins.md](plugins.md))
+and the key folder ([key-files.md](key-files.md)).
 The command and event contract is in [tauri.md](tauri.md).

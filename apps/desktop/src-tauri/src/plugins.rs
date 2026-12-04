@@ -5,7 +5,7 @@
 //! checks their driver definitions and registers them. Like the rest of the crate it knows
 //! nothing about batteries.
 //!
-//! - Folders, resolved once per run from the path of the executable (`plugin_dirs`, pure and
+//! - Folders, resolved once per run from the path of the executable (`app_dirs`, pure and
 //!   unit tested like the portable rule in `history.rs`): Windows and Linux `<folder of the
 //!   executable>/plugins`; a Linux AppImage (`APPIMAGE` set and the executable inside `APPDIR`,
 //!   see `current_appimage` in lib.rs) `<folder of the AppImage file>/plugins`, because the
@@ -17,6 +17,8 @@
 //!   than 1 MiB or not valid UTF-8 is skipped with an error entry, and so is a file whose name was
 //!   already read from an earlier folder. A missing folder is not an error.
 //! - Read only, on the blocking thread pool. Errors are strings, like everywhere in the bridge.
+//!
+//! The folder rule is shared with the `keys` folder of keys.rs (`current_app_dirs`).
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -34,7 +36,7 @@ const PLUGIN_DIR: &str = "plugins";
 /// Largest plugin file that is read (1 MiB).
 const MAX_PLUGIN_BYTES: u64 = 1024 * 1024;
 /// Error texts the web app also knows (apps/web/src/plugins.js marks them for translation).
-const TOO_LARGE: &str = "The file is larger than 1 MiB";
+pub(crate) const TOO_LARGE: &str = "The file is larger than 1 MiB";
 const NOT_UTF8: &str = "The file is not valid UTF-8 text";
 const SAME_NAME: &str = "A plugin with this file name was already read from an earlier folder";
 
@@ -114,9 +116,10 @@ fn bundle_parent(dir: &str) -> Option<&str> {
     }
 }
 
-/// The plugin folders of an executable at `exe` (a path in the syntax of `os`), in reading order.
-/// `appimage` is the AppImage file of this run (`current_appimage`), which only counts on Linux.
-fn plugin_dirs(os: Os, exe: &str, appimage: Option<&str>) -> Vec<String> {
+/// The folders named `name` (`plugins`, `keys`) of an executable at `exe` (a path in the syntax
+/// of `os`), in reading order. `appimage` is the AppImage file of this run (`current_appimage`),
+/// which only counts on Linux.
+fn app_dirs(os: Os, exe: &str, appimage: Option<&str>, name: &str) -> Vec<String> {
     let base = match appimage {
         Some(image) if os == Os::Linux && !image.is_empty() => image,
         _ => exe,
@@ -124,27 +127,35 @@ fn plugin_dirs(os: Os, exe: &str, appimage: Option<&str>) -> Vec<String> {
     let Some(dir) = parent(base, os) else {
         return Vec::new();
     };
-    let mut dirs = vec![join(dir, PLUGIN_DIR, os)];
+    let mut dirs = vec![join(dir, name, os)];
     if os == Os::MacOs {
         if let Some(outer) = bundle_parent(dir) {
-            dirs.push(join(outer, PLUGIN_DIR, os));
+            dirs.push(join(outer, name, os));
         }
     }
     dirs
 }
 
-/// The plugin folders of this run, resolved on first use. A path that is not valid Unicode is
+/// The plugin folders of an executable at `exe` (see `app_dirs`); the tests pin the rule with it.
+#[cfg(test)]
+fn plugin_dirs(os: Os, exe: &str, appimage: Option<&str>) -> Vec<String> {
+    app_dirs(os, exe, appimage, PLUGIN_DIR)
+}
+
+/// The folders named `name` of this run (see `app_dirs`). A path that is not valid Unicode is
 /// converted lossily (the folder of such an executable is not found).
+pub(crate) fn current_app_dirs(name: &str) -> Result<Vec<PathBuf>, String> {
+    let exe = std::env::current_exe().map_err(err)?;
+    // Only the AppImage this executable runs from, not one inherited from the parent process.
+    let appimage = crate::current_appimage(&exe).map(|image| image.to_string_lossy().into_owned());
+    let dirs = app_dirs(Os::current(), &exe.to_string_lossy(), appimage.as_deref(), name);
+    Ok(dirs.into_iter().map(PathBuf::from).collect())
+}
+
+/// The plugin folders of this run, resolved on first use.
 fn current_dirs() -> Result<Vec<PathBuf>, String> {
     static DIRS: OnceLock<Result<Vec<PathBuf>, String>> = OnceLock::new();
-    DIRS.get_or_init(|| {
-        let exe = std::env::current_exe().map_err(err)?;
-        // Only the AppImage this executable runs from, not one inherited from the parent process.
-        let appimage = crate::current_appimage(&exe).map(|image| image.to_string_lossy().into_owned());
-        let dirs = plugin_dirs(Os::current(), &exe.to_string_lossy(), appimage.as_deref());
-        Ok(dirs.into_iter().map(PathBuf::from).collect())
-    })
-    .clone()
+    DIRS.get_or_init(|| current_app_dirs(PLUGIN_DIR)).clone()
 }
 
 // ----- Files -------------------------------------------------------------------------------------
@@ -155,7 +166,7 @@ fn is_plugin_name(name: &str) -> bool {
 }
 
 /// File name order: case-insensitive, then by bytes so the order is always the same.
-fn compare_names(a: &str, b: &str) -> Ordering {
+pub(crate) fn compare_names(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
 
@@ -316,6 +327,20 @@ mod tests {
         );
         assert_eq!(plugin_dirs(Os::MacOs, "/x/.app/Contents/MacOS/ubms", None).len(), 1, "a bundle needs a name");
         assert_eq!(plugin_dirs(Os::Linux, "/x/ubms.app/Contents/MacOS/ubms", None).len(), 1, "macOS only");
+    }
+
+    #[test]
+    fn other_app_folders_follow_the_same_rule() {
+        assert_eq!(app_dirs(Os::Windows, r"C:\Apps\ubms.exe", None, "keys"), vec![r"C:\Apps\keys"]);
+        assert_eq!(app_dirs(Os::Linux, "/opt/ubms/ubms", None, "keys"), vec!["/opt/ubms/keys"]);
+        assert_eq!(
+            app_dirs(Os::Linux, "/tmp/.mount_ubmsAb12/usr/bin/ubms-desktop", Some("/home/ann/Apps/ubms.AppImage"), "keys"),
+            vec!["/home/ann/Apps/keys"]
+        );
+        assert_eq!(
+            app_dirs(Os::MacOs, "/Applications/ubms.app/Contents/MacOS/ubms", None, "keys"),
+            vec!["/Applications/ubms.app/Contents/MacOS/keys", "/Applications/keys"]
+        );
     }
 
     #[test]

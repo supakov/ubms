@@ -1724,7 +1724,6 @@
   "The outputs switch off at this state of charge.": "Die Ausgänge schalten bei diesem Ladestand ab.",
   "AC charging power": "AC-Ladeleistung",
   "Charging power from the grid or a generator.": "Ladeleistung aus dem Netz oder von einem Generator.",
-  "This build of ubms cannot open the encrypted EcoFlow session.": "Dieser Build von ubms kann die verschlüsselte EcoFlow-Sitzung nicht öffnen.",
   "Enter the serial number and the user ID of the EcoFlow account in Settings to read this power station.": "Geben Sie in den Einstellungen die Seriennummer und die Benutzer-ID des EcoFlow-Kontos ein, um diese Powerstation auszulesen.",
   "Enter the serial number of the power station (EcoFlow app: device settings, About).": "Geben Sie die Seriennummer der Powerstation ein (EcoFlow-App: Geräteeinstellungen, Info).",
   "Enter the user ID of the EcoFlow account that the power station is bound to.": "Geben Sie die Benutzer-ID des EcoFlow-Kontos ein, an das die Powerstation gebunden ist.",
@@ -1788,5 +1787,19 @@
   "The battery reports a warning code": "Der Speicher meldet einen Warncode",
   "Inverter firmware": "Wechselrichter-Firmware",
   "Communication module firmware": "Firmware des Kommunikationsmoduls",
-  "Marstek Venus home batteries (Venus E, Venus E 3.0, Venus A, Venus D) over Bluetooth: grid and backup power, state of charge, 16 cell voltages and temperatures from the BMS, backup output, work mode, power limits and depth of discharge.": "Marstek-Venus-Heimspeicher (Venus E, Venus E 3.0, Venus A, Venus D) über Bluetooth: Netz- und Notstromleistung, Ladezustand, 16 Zellspannungen und Temperaturen aus dem BMS, Notstromausgang, Betriebsmodus, Leistungsgrenzen und Entladetiefe."
+  "Marstek Venus home batteries (Venus E, Venus E 3.0, Venus A, Venus D) over Bluetooth: grid and backup power, state of charge, 16 cell voltages and temperatures from the BMS, backup output, work mode, power limits and depth of discharge.": "Marstek-Venus-Heimspeicher (Venus E, Venus E 3.0, Venus A, Venus D) über Bluetooth: Netz- und Notstromleistung, Ladezustand, 16 Zellspannungen und Temperaturen aus dem BMS, Notstromausgang, Betriebsmodus, Leistungsgrenzen und Entladetiefe.",
+  "A key file with this name was already read from an earlier folder": "Eine Schlüsseldatei mit diesem Namen wurde bereits aus einem früheren Ordner gelesen",
+  "The key files could not be read: {error}": "Die Schlüsseldateien konnten nicht gelesen werden: {error}",
+  "The key file could not be read: {error}": "Die Schlüsseldatei konnte nicht gelesen werden: {error}",
+  "Key files": "Schlüsseldateien",
+  "Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.": "Manche verschlüsselten Gerätesitzungen brauchen Schlüsseldateien, die beim Start aus diesen Ordnern gelesen werden. Starten Sie die App nach dem Hinzufügen oder Entfernen einer Datei neu.",
+  "No key folder was found.": "Kein Schlüsselordner gefunden.",
+  "Loaded": "Geladen",
+  "No key files are loaded.": "Keine Schlüsseldateien geladen.",
+  "Key file list": "Liste der Schlüsseldateien",
+  "Not used by any driver: {files}": "Von keinem Treiber verwendet: {files}",
+  "EcoFlow session key table": "Schlüsseltabelle der EcoFlow-Sitzung",
+  "The file has {size} bytes instead of {expected}.": "Die Datei hat {size} Bytes statt {expected}.",
+  "The content of the file is not the expected one.": "Der Inhalt der Datei ist nicht der erwartete.",
+  "The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.": "Die verschlüsselte EcoFlow-Sitzung braucht die Schlüsseldatei ecoflow-key-table.bin im Ordner keys der Desktop-App."
 }

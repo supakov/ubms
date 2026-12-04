@@ -105,6 +105,7 @@ export class ViewPlugins extends UiElement {
   connectedCallback() {
     super.connectedCallback();
     this.sc = new StoreController(this, this.ctrl.store, (s) => s.plugins);
+    this.keys = new StoreController(this, this.ctrl.store, (s) => s.keyFiles);
   }
 
   render() {
@@ -134,6 +135,36 @@ export class ViewPlugins extends UiElement {
               )}
             </div>`
         : nothing}
+      ${this.#keyFiles()}
+    `;
+  }
+
+  /** Key files of the desktop app (docs/key-files.md). */
+  #keyFiles() {
+    const { dirs, loaded, failures, ignored } = this.keys.value;
+    return html`
+      <div class="section-title">${t('Key files')}</div>
+      <div class="card">
+        <p class="muted">${t('Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.')}</p>
+        ${dirs.length ? html`<ul>${dirs.map((d) => html`<li><code>${d}</code></li>`)}</ul>` : html`<p class="faint">${t('No key folder was found.')}</p>`}
+        ${loaded.length
+          ? loaded.map(
+              (k) => html`<div class="driver">
+                <span>${t(k.label)}</span>
+                <span class="meta"><code>${k.file}</code><span>${t('Loaded')}</span></span>
+              </div>`,
+            )
+          : html`<p class="faint">${t('No key files are loaded.')}</p>`}
+        ${failures.map(
+          (f) => html`<div class="failure">
+            <code>${f.file || t('Key file list')}</code>
+            <span>${t(f.message, f.params?.error !== undefined ? { ...f.params, error: t(String(f.params.error)) } : f.params)}</span>
+          </div>`,
+        )}
+        ${ignored.length
+          ? html`<p class="faint">${t('Not used by any driver: {files}', { files: ignored.join(', ') })}</p>`
+          : nothing}
+      </div>
     `;
   }
 

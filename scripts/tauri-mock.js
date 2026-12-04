@@ -27,6 +27,9 @@
  *   (set by the smoke test before this script, with the example plugin), only names ending in .js
  *   in any case, sorted by name case-insensitively; a file over 1 MiB becomes an error entry. Without
  *   that global the folder is missing: empty lists.
+ * - keys_list (keys.rs) returns { dirs, files, errors } for the folder C:/ubms-mock/keys: the files
+ *   of window.__tauriMockKeys = { files: [{ file, hex }] }, only names ending in .bin or .json in
+ *   any case, sorted by name case-insensitively. Without that global the folder is missing.
  * - window.getCurrentWindow().onCloseRequested(handler) registers a close handler; like Tauri, the
  *   window is destroyed after the handler unless it called preventDefault().
  * - Arguments of the wrong type fail like Tauri's argument check ("invalid args `x` for command").
@@ -341,6 +344,15 @@
     return { dirs: [PLUGIN_DIR], plugins, errors };
   }
 
+  function keysList() {
+    const lower = (s) => s.toLowerCase();
+    const files = (window.__tauriMockKeys?.files ?? [])
+      .filter((f) => /\.(bin|json)$/i.test(f.file) && !/^\.(bin|json)$/i.test(f.file))
+      .map((f) => ({ file: String(f.file), hex: String(f.hex) }))
+      .sort((a, b) => (lower(a.file) < lower(b.file) ? -1 : lower(a.file) > lower(b.file) ? 1 : a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    return { dirs: ['C:/ubms-mock/keys'], files, errors: [] };
+  }
+
   /** Close handlers registered through window.getCurrentWindow().onCloseRequested(). */
   const closeHandlers = new Set();
   let destroyed = 0;
@@ -363,6 +375,8 @@
         switch (cmd) {
           case 'plugins_list':
             return pluginsList();
+          case 'keys_list':
+            return keysList();
           case 'ble_adapter_state':
             return { ...adapter };
           case 'ble_scan_start': {

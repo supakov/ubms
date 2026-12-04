@@ -74,3 +74,4 @@ export const drivers = [
 ];
 
 export { SimBattery } from './common/sim-battery.js';
+export { KEY_FILES, installKeyFiles, keyMaterial, setKeyMaterial } from './common/key-files.js';

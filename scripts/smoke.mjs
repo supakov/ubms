@@ -383,8 +383,11 @@ const mockPlugins = {
   errors: [{ file: 'huge.js', error: 'The file is larger than 1 MiB' }],
 };
 
-/** Imitation of the Tauri bridge, see scripts/tauri-mock.js, with the plugin files above. */
-const tauriMock = `window.__tauriMockPlugins = ${JSON.stringify(mockPlugins)};\n${readFileSync(path.join(root, 'scripts', 'tauri-mock.js'), 'utf8')}`;
+/** Key files of the Tauri scenarios (docs/key-files.md): a table of the wrong size and an unused file. */
+const mockKeys = { files: [{ file: 'ecoflow-key-table.bin', hex: '00010203' }, { file: 'other.bin', hex: 'ff' }] };
+
+/** Imitation of the Tauri bridge, see scripts/tauri-mock.js, with the plugin and key files above. */
+const tauriMock = `window.__tauriMockPlugins = ${JSON.stringify(mockPlugins)};\nwindow.__tauriMockKeys = ${JSON.stringify(mockKeys)};\n${readFileSync(path.join(root, 'scripts', 'tauri-mock.js'), 'utf8')}`;
 
 /** An element in the shadow root of one view of the app, for example viewPart('view-more', 'ui-list-row'). */
 const viewPart = (view, selector) =>
@@ -577,6 +580,10 @@ const scenarios = [
         { eval: hasText('zz-broken.js') },
         { eval: hasText('register(api) failed: Broken on purpose') },
         { eval: hasText('The file is larger than 1 MiB') },
+        // Key files: read before the first screen, checked by the drivers, shown below the plugins.
+        { eval: `window.ubms.state.keyFiles.ready && window.ubms.state.keyFiles.failures.map((f) => f.file).join() === 'ecoflow-key-table.bin' && window.ubms.state.keyFiles.ignored.join() === 'other.bin'` },
+        { eval: hasText('C:/ubms-mock/keys') },
+        { eval: hasText('The file has 4 bytes instead of 65280.') },
         // Offered like a built-in driver: device type list, detection and the demo list.
         { eval: `(window.ubms.setPref('transport', 'serial'), true)`, hash: '/connect', wait: 900 },
         { eval: `!!${viewPart('view-connect', 'option[value="family:example"]')} && !!${viewPart('view-connect', 'option[value="example-bms"]')}` },

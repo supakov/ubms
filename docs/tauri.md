@@ -283,7 +283,7 @@ Semantics:
   inside `APPDIR`, the same rule as for the data folder) `<folder of the AppImage file>/plugins`;
   macOS `<name>.app/Contents/MacOS/plugins`, then
   `<folder that contains the .app>/plugins` (only when the executable is in a bundle). The rule
-  is a pure function with unit tests (`plugin_dirs` in plugins.rs).
+  is a pure function with unit tests (`app_dirs` in plugins.rs).
 - `plugins`: every file whose name ends in `.js` in any case, that is a regular file or a link to
   one, directly in a folder (not in subfolders); `file` is the file name, `source` the UTF-8 text
   without a byte order mark. Sorted by file name, case-insensitively (ties by bytes).
@@ -295,6 +295,30 @@ Semantics:
 - Read only, on the blocking thread pool; the command itself fails only when the path of the
   executable is unknown. `scripts/tauri-mock.js` imitates it for the smoke test with the files in
   `window.__tauriMockPlugins` (folder `C:/ubms-mock/plugins`).
+
+### Key files
+
+Key files hold material that some encrypted device sessions need ([key-files.md](key-files.md)).
+The bridge only finds and reads them; `apps/web/src/keys.js` hands them to the drivers, which check
+them.
+
+| Command | Arguments | Result |
+| --- | --- | --- |
+| `keys_list` | | `{ dirs: string[], files: [{ file, hex }], errors: [{ file, error }] }` |
+
+Semantics:
+
+- `dirs`: the `keys` folders, by the same rule as the plugin folders (`app_dirs` in plugins.rs),
+  resolved on every call (the app calls it once at start).
+- `files`: every file whose name ends in `.bin` or `.json` in any case, that is a regular file or
+  a link to one, directly in a folder; `hex` is its content as lower case hex. Sorted by file name,
+  case-insensitively.
+- `errors`: a file larger than 1 MiB (`The file is larger than 1 MiB`), a name already read from
+  an earlier folder (`A key file with this name was already read from an earlier folder`), a read
+  error with the system's text, or a folder that cannot be listed (`Could not read the key folder:
+  ...`). A missing folder is no error.
+- `scripts/tauri-mock.js` imitates it with the files in `window.__tauriMockKeys` (folder
+  `C:/ubms-mock/keys`).
 
 ### Closing the window
 
@@ -324,6 +348,7 @@ src-tauri/
   src/history.rs     chart history files (NDJSON per key, meta, portable rule), save_file;
                      pure helpers with unit tests
   src/plugins.rs     plugins_list: plugin folders (pure rule with unit tests), plugin files
+  src/keys.rs        keys_list: key files from the keys folders (same folder rule)
   Info.plist         NSBluetoothAlwaysUsageDescription (merged into the macOS bundle)
   tauri.conf.json    withGlobalTauri: true, frontendDist: ../../../dist, macOS minimum 10.15
 ```

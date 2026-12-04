@@ -19,7 +19,7 @@ the frames in `packages/bms-drivers/test/vectors/<family>.json` are the referenc
 | BLUETTI power stations | [bluetti.md](bluetti.md) | Modbus RTU, register layouts V1 (AC200PL and siblings) and V2 (AC180 and newer); the encrypted layer is recognised, not implemented | BLE |
 | Marstek Venus home batteries | [marstek.md](marstek.md) | `73 LEN 23 CMD payload XOR` frames without encryption: runtime info, BMS data, device info and a whitelist of commands | BLE |
 | Fossibot, AFERIY, Sydpower power stations | [fossibot.md](fossibot.md) | original ("V0") register map, Modbus-like frames with address 0x11 | BLE |
-| EcoFlow power stations | [ecoflow.md](ecoflow.md) | encrypted session (ECDH secp160r1, AES-128-CBC, login with the account user id); protobuf status of RIVER 3, DELTA 3, DELTA Pro 3, binary heartbeats of RIVER 2 and DELTA 2; the key table of the vendor app is not included | BLE |
+| EcoFlow power stations | [ecoflow.md](ecoflow.md) | encrypted session (ECDH secp160r1, AES-128-CBC, login with the account user id); protobuf status of RIVER 3, DELTA 3, DELTA Pro 3, binary heartbeats of RIVER 2 and DELTA 2; the key table of the vendor app is not included, the desktop app reads it from a key file ([key-files.md](../key-files.md)) | BLE |
 | Deye batteries | [deye.md](deye.md) | AA 55 protocol (RS485 and AES encrypted Bluetooth), PCS CAN broadcast (Pylontech style) | RS485, BLE, CAN through SLCAN |
 
 ## Drivers

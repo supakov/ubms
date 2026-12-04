@@ -1181,7 +1181,9 @@ What the driver does:
   backup and the statistics counters. A serial number of such a device gives its own message.
 
 **Key table.** ubms does not ship the key table of section 3.3: it was extracted from the vendor
-app. `keys.js` exports `KEY_TABLE = null`, so the driver recognises EcoFlow stations, explains
-why it cannot read them and offers no login form. The demo mode and the tests pass a synthetic
-table to both the driver (connection option `ecoflowKeyTable`) and the simulator, which shows the
-whole session without the real table.
+app. The desktop app reads it from the key file `ecoflow-key-table.bin` in its `keys` folder
+([key-files.md](../key-files.md)), checked by size and MD5. Without it the driver recognises
+EcoFlow stations, explains why it cannot read them and offers no login form; `ubms.html` in a
+browser never has the table. The demo mode and the tests pass a synthetic table to both the driver
+(connection option `ecoflowKeyTable`) and the simulator, which shows the whole session without
+the real table.

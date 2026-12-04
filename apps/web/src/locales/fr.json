@@ -1730,7 +1730,6 @@
   "The outputs switch off at this state of charge.": "Les sorties se coupent à ce niveau de charge.",
   "AC charging power": "Puissance de charge secteur",
   "Charging power from the grid or a generator.": "Puissance de charge depuis le réseau ou un groupe électrogène.",
-  "This build of ubms cannot open the encrypted EcoFlow session.": "Cette version d'ubms ne peut pas ouvrir la session chiffrée EcoFlow.",
   "Enter the serial number and the user ID of the EcoFlow account in Settings to read this power station.": "Saisissez dans les paramètres le numéro de série et l'identifiant utilisateur du compte EcoFlow pour lire cette station électrique.",
   "Enter the serial number of the power station (EcoFlow app: device settings, About).": "Saisissez le numéro de série de la station électrique (application EcoFlow : paramètres de l'appareil, À propos).",
   "Enter the user ID of the EcoFlow account that the power station is bound to.": "Saisissez l'identifiant utilisateur du compte EcoFlow auquel la station électrique est associée.",
@@ -1794,5 +1793,19 @@
   "The battery reports a warning code": "La batterie signale un code d'avertissement",
   "Inverter firmware": "Firmware de l'onduleur",
   "Communication module firmware": "Firmware du module de communication",
-  "Marstek Venus home batteries (Venus E, Venus E 3.0, Venus A, Venus D) over Bluetooth: grid and backup power, state of charge, 16 cell voltages and temperatures from the BMS, backup output, work mode, power limits and depth of discharge.": "Batteries domestiques Marstek Venus (Venus E, Venus E 3.0, Venus A, Venus D) en Bluetooth : puissance réseau et de secours, état de charge, 16 tensions de cellules et températures du BMS, sortie de secours, mode de fonctionnement, limites de puissance et profondeur de décharge."
+  "Marstek Venus home batteries (Venus E, Venus E 3.0, Venus A, Venus D) over Bluetooth: grid and backup power, state of charge, 16 cell voltages and temperatures from the BMS, backup output, work mode, power limits and depth of discharge.": "Batteries domestiques Marstek Venus (Venus E, Venus E 3.0, Venus A, Venus D) en Bluetooth : puissance réseau et de secours, état de charge, 16 tensions de cellules et températures du BMS, sortie de secours, mode de fonctionnement, limites de puissance et profondeur de décharge.",
+  "A key file with this name was already read from an earlier folder": "Un fichier de clé portant ce nom a déjà été lu dans un dossier précédent",
+  "The key files could not be read: {error}": "Impossible de lire les fichiers de clés : {error}",
+  "The key file could not be read: {error}": "Impossible de lire le fichier de clé : {error}",
+  "Key files": "Fichiers de clés",
+  "Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.": "Certaines sessions chiffrées d'appareils ont besoin de fichiers de clés, lus dans ces dossiers au démarrage. Redémarrez l'application après avoir ajouté ou retiré un fichier.",
+  "No key folder was found.": "Aucun dossier de clés trouvé.",
+  "Loaded": "Chargé",
+  "No key files are loaded.": "Aucun fichier de clé n'est chargé.",
+  "Key file list": "Liste des fichiers de clés",
+  "Not used by any driver: {files}": "Utilisé par aucun pilote : {files}",
+  "EcoFlow session key table": "Table de clés de session EcoFlow",
+  "The file has {size} bytes instead of {expected}.": "Le fichier fait {size} octets au lieu de {expected}.",
+  "The content of the file is not the expected one.": "Le contenu du fichier n'est pas celui attendu.",
+  "The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.": "La session chiffrée EcoFlow a besoin du fichier de clé ecoflow-key-table.bin dans le dossier keys de l'application de bureau."
 }

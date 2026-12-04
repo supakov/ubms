@@ -1736,7 +1736,6 @@
   "The outputs switch off at this state of charge.": "Виходи вимикаються на цьому рівні заряду.",
   "AC charging power": "Потужність заряджання від мережі",
   "Charging power from the grid or a generator.": "Потужність заряджання від мережі або генератора.",
-  "This build of ubms cannot open the encrypted EcoFlow session.": "Ця збірка ubms не може відкрити зашифрований сеанс EcoFlow.",
   "Enter the serial number and the user ID of the EcoFlow account in Settings to read this power station.": "Щоб читати цю зарядну станцію, введіть у параметрах серійний номер і ID користувача облікового запису EcoFlow.",
   "Enter the serial number of the power station (EcoFlow app: device settings, About).": "Введіть серійний номер зарядної станції (застосунок EcoFlow: параметри пристрою, «Про пристрій»).",
   "Enter the user ID of the EcoFlow account that the power station is bound to.": "Введіть ID користувача облікового запису EcoFlow, до якого прив'язана зарядна станція.",
@@ -1800,5 +1799,19 @@
   "The battery reports a warning code": "Батарея повідомляє код попередження",
   "Inverter firmware": "Прошивка інвертора",
   "Communication module firmware": "Прошивка модуля зв'язку",
-  "Marstek Venus home batteries (Venus E, Venus E 3.0, Venus A, Venus D) over Bluetooth: grid and backup power, state of charge, 16 cell voltages and temperatures from the BMS, backup output, work mode, power limits and depth of discharge.": "Домашні батареї Marstek Venus (Venus E, Venus E 3.0, Venus A, Venus D) через Bluetooth: потужність мережі й резервного виходу, рівень заряду, напруги 16 комірок і температури з BMS, резервний вихід, режим роботи, межі потужності та глибина розряду."
+  "Marstek Venus home batteries (Venus E, Venus E 3.0, Venus A, Venus D) over Bluetooth: grid and backup power, state of charge, 16 cell voltages and temperatures from the BMS, backup output, work mode, power limits and depth of discharge.": "Домашні батареї Marstek Venus (Venus E, Venus E 3.0, Venus A, Venus D) через Bluetooth: потужність мережі й резервного виходу, рівень заряду, напруги 16 комірок і температури з BMS, резервний вихід, режим роботи, межі потужності та глибина розряду.",
+  "A key file with this name was already read from an earlier folder": "Файл ключа з такою назвою вже прочитано з попередньої папки",
+  "The key files could not be read: {error}": "Не вдалося прочитати файли ключів: {error}",
+  "The key file could not be read: {error}": "Не вдалося прочитати файл ключа: {error}",
+  "Key files": "Файли ключів",
+  "Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.": "Деяким зашифрованим сеансам пристроїв потрібні файли ключів; їх читають із цих папок під час запуску. Перезапустіть застосунок після додавання або видалення файлу.",
+  "No key folder was found.": "Папку ключів не знайдено.",
+  "Loaded": "Завантажено",
+  "No key files are loaded.": "Файли ключів не завантажено.",
+  "Key file list": "Список файлів ключів",
+  "Not used by any driver: {files}": "Не використовується жодним драйвером: {files}",
+  "EcoFlow session key table": "Таблиця ключів сеансу EcoFlow",
+  "The file has {size} bytes instead of {expected}.": "Файл має {size} байт замість {expected}.",
+  "The content of the file is not the expected one.": "Вміст файлу не той, що очікувався.",
+  "The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.": "Для зашифрованого сеансу EcoFlow потрібен файл ключа ecoflow-key-table.bin у папці keys настільного застосунку."
 }

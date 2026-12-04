@@ -2,6 +2,7 @@ import { applyGlobalStyles, i18n } from '@ubms/ui';
 import * as transport from '@ubms/transport';
 import { AppController } from './controller.js';
 import { loadDesktopPlugins } from './plugins.js';
+import { loadDesktopKeys } from './keys.js';
 import { registerTranslations } from './locales/index.js';
 import './app.js';
 
@@ -27,13 +28,15 @@ function mount() {
   if (demo) ctrl.connectDemo(demo).catch((err) => console.error(err));
 }
 
-// The desktop app loads its plugins (docs/plugins.md) before the first screen, so their drivers
-// are in the type list, the detection and the demo list from the start. Loading never throws and
-// gives up on a plugin after a few seconds; the browser has no plugins and starts at once.
+// The desktop app loads its plugins (docs/plugins.md) and its key files (docs/key-files.md)
+// before the first screen, so plugin drivers are in the type list, the detection and the demo list
+// from the start, and the first session already finds its keys. Loading never throws and gives up
+// after a few seconds; the browser has neither and starts at once.
 if (transport.isTauri()) {
-  loadDesktopPlugins(ctrl, { appVersion: __APP_VERSION__ })
-    .catch((err) => ctrl.log.warn(`Plugins: ${err instanceof Error ? err.message : String(err)}`))
-    .finally(mount);
+  Promise.allSettled([
+    loadDesktopKeys(ctrl).catch((err) => ctrl.log.warn(`Key files: ${err instanceof Error ? err.message : String(err)}`)),
+    loadDesktopPlugins(ctrl, { appVersion: __APP_VERSION__ }).catch((err) => ctrl.log.warn(`Plugins: ${err instanceof Error ? err.message : String(err)}`)),
+  ]).finally(mount);
 } else {
   mount();
 }

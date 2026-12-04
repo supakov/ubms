@@ -1,7 +1,7 @@
 import { BaseDriver, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
 import { EcoflowCipher, authToken } from './crypto.js';
-import { KEY_TABLE } from './keys.js';
+import { keyMaterial } from '../common/key-files.js';
 import { isUnsupportedSerial, modelFromSerial, normaliseSerial, NAME_PREFIXES } from './models.js';
 import { ENVELOPE, createAssembler, describe, describePacket, encodeEnvelope, encodePacket, envelopePayload, isEnvelope, parsePacket } from './protocol.js';
 import { varintField } from './protobuf.js';
@@ -36,7 +36,7 @@ export const ECOFLOW_VENDOR = 'EcoFlow';
 export const USER_ID_FIELD = 'ecoflow.user_id';
 export const SERIAL_FIELD = 'ecoflow.serial';
 
-const NO_KEYS = msg('This build of ubms cannot open the encrypted EcoFlow session.');
+const NO_KEYS = msg('The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.');
 const LOGIN_NEEDED = msg('Enter the serial number and the user ID of the EcoFlow account in Settings to read this power station.');
 const SERIAL_NEEDED = msg('Enter the serial number of the power station (EcoFlow app: device settings, About).');
 const USER_ID_NEEDED = msg('Enter the user ID of the EcoFlow account that the power station is bound to.');
@@ -171,7 +171,8 @@ export class EcoflowDriver extends BaseDriver {
     /** Shared with the other driver instances of this connection target (reconnects). */
     this.options = ctx.options ?? {};
     /** @type {Uint8Array | null} */
-    this.keyTable = this.options.ecoflowKeyTable ?? KEY_TABLE;
+    // From the options (demo, tests), else from the key file of the desktop app (docs/key-files.md).
+    this.keyTable = this.options.ecoflowKeyTable ?? keyMaterial('ecoflow.keyTable');
     this.channel = new FrameChannel(ctx.link, {
       createAssembler: (h) => createAssembler(h),
       describe: (f) => describe(f),
@@ -335,7 +336,7 @@ export class EcoflowDriver extends BaseDriver {
       const m = this.modelInfo;
       const info = this.publishInfo({ vendor: ECOFLOW_VENDOR, protocol: 'EcoFlow BLE', ...(m ? { model: m.model } : {}), ...(this.serial ? { serialNumber: this.serial } : {}) });
       if (this.keyTable) await this.#sessionKey();
-      else this.log?.warn('EcoFlow: no key table in this build, the session cannot be opened', { source: this.definition.id });
+      else this.log?.warn('EcoFlow: no key table (key file ecoflow-key-table.bin), the session cannot be opened', { source: this.definition.id });
       return { variant: 'encrypted', confidence: 0.9, info };
     });
   }

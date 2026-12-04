@@ -13,6 +13,7 @@ the desktop app only; `ubms.html` in a browser has none.
 
 The app reads the folder once at the start; restart it after adding, changing or removing a file.
 More, Plugins shows the folders of the running app, what was loaded and what failed and why.
+The same page lists the key files of the `keys` folder ([key-files.md](key-files.md)).
 
 | System | Folder |
 | --- | --- |

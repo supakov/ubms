@@ -83,6 +83,7 @@ export const LANGUAGES = [
  * @property {RecordingState | null} recording history recording of the connected device
  * @property {import('@ubms/ui/timeseries').SeriesStoreInfo | null} historyInfo where the history is stored
  * @property {import('./plugins.js').PluginReport & { loaded: boolean }} plugins desktop plugins (apps/web/src/plugins.js)
+ * @property {import('./keys.js').KeyReport & { ready: boolean }} keyFiles key files of the desktop app (apps/web/src/keys.js)
  *
  * @typedef {{ id: number, key: string | null, name: string, demo: boolean, epoch: number, rev: number, error: string | null }} RecordingState
  *
@@ -237,6 +238,7 @@ export class AppController {
         recording: null,
         historyInfo: null,
         plugins: { loaded: false, dirs: [], plugins: [], failures: [] },
+        keyFiles: { ready: false, dirs: [], loaded: [], failures: [], ignored: [] },
       }),
     );
     /** @type {(() => Promise<void>) | null} */
@@ -472,6 +474,15 @@ export class AppController {
     if (saved.demoDriver && /** @type {any} */ (this.registry.get(saved.demoDriver))?.demo) prefs.demoDriver = saved.demoDriver;
     if (saved.selection && selectionFits(this.registry, { ...prefs, selection: saved.selection })) prefs.selection = saved.selection;
     this.store.set({ plugins: { loaded: true, ...report }, prefs });
+  }
+
+  /**
+   * Key files of the desktop app were read and installed for the drivers (apps/web/src/keys.js):
+   * keep the report for the Plugins view.
+   * @param {import('./keys.js').KeyReport} report
+   */
+  setKeyFiles(report) {
+    this.store.set({ keyFiles: { ready: true, ...report } });
   }
 
   /** Is the current selection filterable in the Bluetooth chooser? */

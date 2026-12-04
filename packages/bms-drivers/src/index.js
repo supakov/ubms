@@ -10,6 +10,7 @@ import { ksDrivers } from './ks/index.js';
 import { bluettiDrivers } from './bluetti/index.js';
 import { fossibotDrivers } from './fossibot/index.js';
 import { ecoflowDrivers } from './ecoflow/index.js';
+import { marstekDrivers } from './marstek/index.js';
 import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './deye/index.js';
 
 /**
@@ -37,7 +38,9 @@ import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './dey
  *   advertise no recognisable name and answer only the 7B frames (docs/protocols/ks.md section 6).
  *   BLUETTI power stations (`bluetti-ble`) come after Seplos: they advertise their model and serial
  *   number, which ranks them first by name, so only a station without its name waits for the BMS
- *   probes (docs/protocols/bluetti.md section 3.4).
+ *   probes (docs/protocols/bluetti.md section 3.4). Marstek Venus batteries (`marstek-ble`) follow
+ *   BLUETTI: their `MST_` names rank them first, and on an unnamed FF00 device their characteristics
+ *   are the other way round from JBD, KS and BLUETTI (docs/protocols/marstek.md section 2).
  * - A002 (Fossibot, AFERIY): no other family uses it, so `fossibot-ble` only matters for ties.
  * - 0001 (EcoFlow): no other family uses it either; `ecoflow-ble` probes with the first step of the
  *   key exchange, which changes nothing on the station (docs/protocols/ecoflow.md section 11).
@@ -62,6 +65,7 @@ export const drivers = [
   deyeRs485Definition,
   ...seplosDrivers,
   ...bluettiDrivers,
+  ...marstekDrivers,
   ...fossibotDrivers,
   ...ecoflowDrivers,
   deyeBleDefinition,

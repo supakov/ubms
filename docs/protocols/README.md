@@ -17,6 +17,7 @@ the frames in `packages/bms-drivers/test/vectors/<family>.json` are the referenc
 | Seplos BMS | [seplos.md](seplos.md) | version 2 ASCII and its Bluetooth binary form, version 3 Modbus RTU | BLE, RS485, RS232 |
 | KS BMS (KS48100, KS48200, KS48300) | [ks.md](ks.md) | 7B frames | BLE |
 | BLUETTI power stations | [bluetti.md](bluetti.md) | Modbus RTU, register layouts V1 (AC200PL and siblings) and V2 (AC180 and newer); the encrypted layer is recognised, not implemented | BLE |
+| Marstek Venus home batteries | [marstek.md](marstek.md) | `73 LEN 23 CMD payload XOR` frames without encryption: runtime info, BMS data, device info and a whitelist of commands | BLE |
 | Fossibot, AFERIY, Sydpower power stations | [fossibot.md](fossibot.md) | original ("V0") register map, Modbus-like frames with address 0x11 | BLE |
 | EcoFlow power stations | [ecoflow.md](ecoflow.md) | encrypted session (ECDH secp160r1, AES-128-CBC, login with the account user id); protobuf status of RIVER 3, DELTA 3, DELTA Pro 3, binary heartbeats of RIVER 2 and DELTA 2; the key table of the vendor app is not included | BLE |
 | Deye batteries | [deye.md](deye.md) | AA 55 protocol (RS485 and AES encrypted Bluetooth), PCS CAN broadcast (Pylontech style) | RS485, BLE, CAN through SLCAN |
@@ -44,6 +45,7 @@ the frames in `packages/bms-drivers/test/vectors/<family>.json` are the referenc
 | `seplos-v2-ble` | Seplos | version 2 over Bluetooth | 0x51 and 0x61 reads |
 | `seplos-v2` | Seplos | version 2 ASCII | 0x51 and 0x42 reads at 19200, then 9600 baud |
 | `bluetti-ble` | BLUETTI | V1 and V2 | read of the device type at register 110 (V2), then 10 (V1); the advertised model and serial number rank it first, without them it comes after the FF00 BMS drivers |
+| `marstek-ble` | Marstek | Venus E, E 3.0, A, D (runtime layout by length) | runtime request `73 05 23 03 56` on FF00 with write FF01, accepted for an answer of 80 bytes or more with a plausible SOC; `MST_` names rank it first, otherwise after JBD, KS and BLUETTI |
 | `fossibot-ble` | Fossibot | V0 | read of the 80 input registers `11 04 00 00 00 50`, plausible SOC; the only driver on service A002 |
 | `ecoflow-ble` | EcoFlow | type 7 session, protobuf and V2 status | step [A] of the key exchange: an EcoFlow station answers with its public key, nothing on it changes; the only driver on service 0001 |
 | `deye-ble` | Deye | AA 55 in an AES session | handshake message `random`, only a Deye BMS computes the expected cipher block from the advertised name |

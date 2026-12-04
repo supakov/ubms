@@ -15,7 +15,7 @@ UART and RS485 through USB adapters), shows live data and reads and writes the d
 
 Supported devices: **JK BMS** (Jikong), **ANT BMS**, **Daly BMS**, **JBD BMS** (and the brands built
 on it), **Seplos BMS**, **KS BMS** boards (KS48100 and similar, experimental), **Deye** batteries, active balancers from **JK**, **NEEY** (Heltec) and **Daly**, **Atorch** meters
-and electronic loads, **BLUETTI**, **EcoFlow** and **Fossibot** (AFERIY, Sydpower) power stations (experimental).
+and electronic loads, **BLUETTI**, **EcoFlow** and **Fossibot** (AFERIY, Sydpower) power stations and **Marstek** Venus home batteries (experimental).
 
 | Driver | Devices and protocol | Links | Settings (writable / read only / actions) |
 | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ and electronic loads, **BLUETTI**, **EcoFlow** and **Fossibot** (AFERIY, Sydpowe
 | `seplos-v2` | Seplos BMS version 2, ASCII "~20" protocol | RS485, RS232 | 150 / 1 / 0 |
 | `ks-ble` | KS BMS boards KS48100, KS48200, KS48300 in wall mounted 16S LiFePO4 packs ("lithium battery wifi" app), "7B" frames through the Bluetooth module (experimental) | Bluetooth | 0 / 43 / 0 |
 | `bluetti-ble` | BLUETTI power stations over Bluetooth, Modbus RTU: AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 (V1 registers) and AC180P, AC2A, AC60 and newer (V2 registers); units with encrypted Bluetooth (AC180, AC70, Elite and others) are recognised, not read (experimental) | Bluetooth | AC and DC output switches (read only where unconfirmed) |
+| `marstek-ble` | Marstek Venus E (v1/v2 and 3.0), Venus A and Venus D home batteries, "73 ... 23" frames without encryption: grid and backup power, 16 cells and temperatures from the BMS (experimental) | Bluetooth | 4–6 / 0–2 / 0 |
 | `fossibot-ble` | Fossibot F2400 and F3600 Pro, AFERIY P210, P280 and P310 and other Sydpower stations with the original register map (experimental) | Bluetooth | 9 / 5 / 0 |
 | `ecoflow-ble` | EcoFlow RIVER 2, RIVER 3, DELTA 2, DELTA 2 Max, DELTA 3 and DELTA Pro 3 power stations, encrypted Bluetooth session with the serial number and the user ID of the EcoFlow account. The session also needs the key table of the EcoFlow app, which this build does not include: real stations are recognised, not read; the demo shows the whole session (experimental) | Bluetooth | 5–6 / 0–1 / 0, plus the serial number and the user ID |
 | `deye-rs485` | Deye low voltage batteries (LVESS BMS: SE-G5.1 Pro, SE-F Pro-C, RW-M6.1, AI-W5.1 and others), "AA 55" protocol on the RS485 pins of the PCS port | RS485 | read only |

@@ -2,7 +2,8 @@
 /**
  * Headless smoke test of the built single-file app.
  *
- * Starts a Chromium-based browser in headless mode (no window, separate temporary profile),
+ * Starts a Chromium-based browser in headless mode (no window, separate temporary profile that is
+ * removed at the end together with every browser process still using it),
  * opens dist/index.html from disk, runs scenarios (connect screen, demo sessions of every driver,
  * all main views, mobile and desktop sizes), collects console errors and uncaught exceptions, and
  * saves screenshots.
@@ -10,8 +11,8 @@
  * Usage: node scripts/smoke.mjs [--out .smoke] [--browser <path>] [--only <scenario substring>]
  * Exit code 1 when a page reported errors.
  */
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -48,7 +49,118 @@ if (!exe) {
 }
 
 mkdirSync(outDir, { recursive: true });
-const profile = mkdtempSync(path.join(tmpdir(), 'ubms-smoke-'));
+
+const PROFILE_PREFIX = 'ubms-smoke-';
+/** A profile that no browser process uses is a leftover once it is untouched for this long. */
+const UNUSED_PROFILE_MS = 60 * 1000;
+/** A run takes minutes; a profile this old is a leftover even when browser processes use it. */
+const STALE_PROFILE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Run a PowerShell script without a window.
+ * @param {string} script
+ * @returns {string | null} its output, null when it failed
+ */
+function powershell(script) {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30_000,
+  });
+  return r.status === 0 ? r.stdout : null;
+}
+
+/**
+ * Windows: the processes of the browser, that is processes started from its folder, so a shell
+ * whose command mentions a profile never matches. Each of them (browser, renderers, utilities,
+ * crash handler, helpers) names its profile folder on the command line.
+ */
+const BROWSER_PROCESSES =
+  `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('` +
+  `${path.win32.normalize(path.dirname(path.resolve(exe))).replace(/'/g, "''")}\\', 'OrdinalIgnoreCase') ` +
+  `-and $_.CommandLine }`;
+
+/**
+ * Command lines of the running browser processes, to tell which profiles are in use. Outside
+ * Windows the main process carries the `--user-data-dir` this script passes.
+ * @returns {string[] | null} null when they cannot be listed
+ */
+function browserCommandLines() {
+  if (process.platform === 'win32') {
+    const out = powershell(`${BROWSER_PROCESSES} | ForEach-Object { $_.CommandLine }`);
+    return out === null ? null : out.split(/\r?\n/).filter(Boolean);
+  }
+  const r = spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', timeout: 10_000 });
+  return r.status === 0 ? r.stdout.split('\n').filter((l) => l.includes('--user-data-dir=')) : null;
+}
+
+/**
+ * End every browser process that uses the profile folder `dir`, also processes that outlived the
+ * launcher or a failed Browser.close. Outside Windows only the main process is matched; Chromium's
+ * child processes are expected to exit with it.
+ * @param {string} dir
+ */
+function killProfileProcesses(dir) {
+  if (process.platform === 'win32') {
+    powershell(
+      `${BROWSER_PROCESSES} | Where-Object { $_.CommandLine.Contains('${path.basename(dir)}') } | ` +
+        `ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+    );
+  } else {
+    const pattern = `--user-data-dir=${dir}`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    spawnSync('pkill', ['-KILL', '-f', '--', pattern], { stdio: 'ignore', timeout: 10_000 });
+  }
+}
+
+/**
+ * End the processes that still use a profile folder, then remove it.
+ * @param {string} dir
+ * @returns {string | null} null when the folder is gone, else the reason
+ */
+function removeProfile(dir) {
+  killProfileProcesses(dir);
+  try {
+    // A process may hold a file for a moment after it ends.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/**
+ * Remove profiles that earlier runs left behind: a run that was killed leaves its profile, and a
+ * browser that would not exit keeps using it. The profile of a run going on right now stays.
+ */
+function removeLeftoverProfiles() {
+  /** @type {string[]} */
+  let names = [];
+  try {
+    names = readdirSync(tmpdir()).filter((n) => n.startsWith(PROFILE_PREFIX));
+  } catch {
+    return;
+  }
+  if (!names.length) return;
+  const inUse = browserCommandLines();
+  for (const name of names) {
+    const dir = path.join(tmpdir(), name);
+    let age = 0;
+    try {
+      age = Date.now() - statSync(dir).mtimeMs;
+    } catch {
+      continue;
+    }
+    // When the processes cannot be listed, every profile counts as in use.
+    const used = inUse === null || inUse.some((l) => l.includes(name));
+    if (age < (used ? STALE_PROFILE_MS : UNUSED_PROFILE_MS)) continue;
+    const error = removeProfile(dir);
+    if (error) console.error(`Could not remove the browser profile of an earlier run ${dir}: ${error}`);
+    else console.log(`Removed the browser profile of an earlier run: ${dir}`);
+  }
+}
+
+removeLeftoverProfiles();
+const profile = mkdtempSync(path.join(tmpdir(), PROFILE_PREFIX));
 
 // Headless only: never start a visible browser window.
 const browser = spawn(
@@ -84,6 +196,17 @@ browser.stderr.on('data', (/** @type {Buffer} */ d) => {
 let browserExit = null;
 browser.on('exit', (code) => (browserExit = code));
 browser.on('error', () => {});
+
+// Ctrl+C or a signal to this script skips the finally block at the end, so clean up here too.
+for (const [signal, code] of /** @type {const} */ ([
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+])) {
+  process.once(signal, () => {
+    removeProfile(profile);
+    process.exit(code);
+  });
+}
 
 /** DevTools port of the browser; 0 until it is known. */
 let port = 0;
@@ -849,12 +972,10 @@ try {
   }
 } finally {
   await closeBrowser();
-  try {
-    // The browser may still hold a lock on the profile for a moment after it exits.
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-  } catch (e) {
-    console.error(`Could not remove the browser profile ${profile}: ${e instanceof Error ? e.message : e}`);
-  }
+  // Also ends browser processes that survived Browser.close or the launcher (they would keep
+  // the profile locked on Windows and keep running elsewhere).
+  const error = removeProfile(profile);
+  if (error) console.error(`Could not remove the browser profile ${profile}: ${error}`);
 }
 console.log(failed ? `${failed} scenario(s) with errors` : 'All scenarios passed');
 process.exit(failed ? 1 : 0);

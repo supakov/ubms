@@ -27,6 +27,9 @@ import { msg } from './msg.js';
  *   for 'action' fields that take a number (for example "set SOC to N %")
  * @property {boolean} [secret] the value is a password or another secret: the session logs a write of
  *   it without the value, and the UI may mask the input
+ * @property {boolean} [remember] the app keeps the written value for this device across app starts
+ *   and passes it to the driver in the connection options, under the field id (login data that
+ *   only the user can supply, like a serial number)
  * @property {boolean} [danger] confirm before writing / running
  * @property {boolean} [advanced] hidden unless the user enables advanced settings
  * @property {string} [description] English help text

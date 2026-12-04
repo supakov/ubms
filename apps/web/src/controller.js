@@ -680,7 +680,45 @@ export class AppController {
       stop();
       if (this.stopDemo === stop) this.stopDemo = null;
     });
-    await this.#connect({ kind: 'link', link: host, selection: def.id });
+    // Some simulators need login data the user would enter for a real device.
+    const options = def.demo.options?.();
+    await this.#connect({ kind: 'link', link: host, selection: def.id, ...(options ? { options } : {}) });
+  }
+
+  /**
+   * Storage key of the values a device keeps across app starts (setting fields with `remember`),
+   * or null for targets without a stable id.
+   * @param {any} target
+   */
+  #deviceKey(target) {
+    if (!target || (target.kind !== 'ble' && target.kind !== 'serial') || !target.handle?.id) return null;
+    if (target.kind === 'serial' && target.handle.unique === false) return null;
+    return `${target.kind}:${target.handle.id}`;
+  }
+
+  /**
+   * Keep the written values of `remember` fields for the connected device.
+   * @param {Array<{ id: string, value: any }>} changes
+   * @param {import('@ubms/bms-core/session').WriteResult[]} results
+   */
+  #keepRemembered(changes, results) {
+    const key = this.#deviceKey(this.session.target);
+    const schema = this.session.settings?.schema;
+    if (!key || !schema) return;
+    const fields = fieldMap(schema);
+    const ids = results.filter((r) => r.ok && fields.get(r.id)?.remember).map((r) => r.id);
+    if (!ids.length) return;
+    /** @type {Record<string, Record<string, any>>} */
+    const all = { ...this.storage.get('deviceOptions', {}) };
+    const kept = { ...(all[key] ?? {}) };
+    for (const id of ids) {
+      const value = changes.find((c) => c.id === id)?.value;
+      if (value === '' || value === undefined || value === null) delete kept[id];
+      else kept[id] = value;
+    }
+    if (Object.keys(kept).length) all[key] = kept;
+    else delete all[key];
+    this.storage.set('deviceOptions', all);
   }
 
   /** @param {import('@ubms/bms-core/session').ConnectTarget} target */
@@ -688,6 +726,10 @@ export class AppController {
     // Granted ports (Recent devices) come without options: use the RS485 address of the Connect
     // screen, like the port chooser does.
     if (target.kind === 'serial' && !target.options) target = { ...target, options: this.#serialOptions() };
+    // Values the user entered for this device before (`remember` fields, for example a serial number).
+    const deviceKey = this.#deviceKey(target);
+    const kept = deviceKey ? this.storage.get('deviceOptions', {})[deviceKey] : null;
+    if (kept && typeof kept === 'object') target = { ...target, options: { ...kept, ...target.options } };
     try {
       await this.session.connect(target);
     } catch (err) {
@@ -730,6 +772,12 @@ export class AppController {
   forgetRecent(r) {
     const recent = this.state.recent.filter((x) => !(x.id === r.id && x.kind === r.kind));
     this.storage.set('recent', recent);
+    // Forgetting a device forgets what was entered for it, too.
+    const kept = this.storage.get('deviceOptions', {});
+    if (kept[`${r.kind}:${r.id}`]) {
+      const { [`${r.kind}:${r.id}`]: _, ...rest } = kept;
+      this.storage.set('deviceOptions', rest);
+    }
     this.store.set({ recent });
   }
 
@@ -776,6 +824,7 @@ export class AppController {
       toast(t(error), { tone: 'danger' });
       return changes.map((c) => ({ id: c.id, ok: false, error }));
     }
+    this.#keepRemembered(changes, results);
     const failed = results.filter((r) => !r.ok);
     const unverified = results.filter((r) => r.ok && r.verified === false);
     // Accepted, but the values could not be read back: the device has not confirmed them.

@@ -9,10 +9,13 @@ import { seplosDrivers } from './seplos/index.js';
 import { ksDrivers } from './ks/index.js';
 import { bluettiDrivers } from './bluetti/index.js';
 import { fossibotDrivers } from './fossibot/index.js';
+import { ecoflowDrivers } from './ecoflow/index.js';
 import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './deye/index.js';
 
 /**
- * @typedef {{ name: string, chunkSize?: number, create: (link: import('@ubms/transport').Link) => { stop?: () => void } }} DemoDefinition
+ * @typedef {{ name: string, chunkSize?: number, options?: () => Record<string, any>, create: (link: import('@ubms/transport').Link) => { stop?: () => void } }} DemoDefinition
+ *   `options`: connection options of the demo, for drivers that need login data the user would
+ *   enter for a real device
  * @typedef {import('@ubms/bms-core/driver').DriverDefinition & { demo?: DemoDefinition }} DriverDefinitionWithDemo
  */
 
@@ -36,6 +39,8 @@ import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './dey
  *   number, which ranks them first by name, so only a station without its name waits for the BMS
  *   probes (docs/protocols/bluetti.md section 3.4).
  * - A002 (Fossibot, AFERIY): no other family uses it, so `fossibot-ble` only matters for ties.
+ * - 0001 (EcoFlow): no other family uses it either; `ecoflow-ble` probes with the first step of the
+ *   key exchange, which changes nothing on the station (docs/protocols/ecoflow.md section 11).
  * - FFF1 (Deye): no other family uses it, so `deye-ble` only matters for ties and sits after
  *   Seplos and before Atorch.
  * - Serial: the rare address based `jbd-up-rs485` after the Daly drivers, then `deye-rs485`
@@ -58,6 +63,7 @@ export const drivers = [
   ...seplosDrivers,
   ...bluettiDrivers,
   ...fossibotDrivers,
+  ...ecoflowDrivers,
   deyeBleDefinition,
   deyeCanDefinition,
   ...atorchDrivers,

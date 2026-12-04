@@ -218,3 +218,61 @@ test('availability is checked again when the Bluetooth provider reports a change
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(/** @type {any} */ (c.state.availability).ble.available, true);
 });
+
+test('values of remember fields are kept per device and passed to the next connection', async () => {
+  const { buildSchema } = await import('@ubms/bms-core');
+  const c = new AppController();
+  const session = /** @type {any} */ (c.session);
+  const handle = { id: 'ble-dev-1', name: 'EF-R3P' };
+  session.target = { kind: 'ble', handle };
+  session.settings = {
+    schema: buildSchema([
+      { id: 'x.serial', label: 'Serial number', group: 'identity', type: 'text', remember: true },
+      { id: 'x.user', label: 'User', group: 'identity', type: 'text', secret: true, remember: true },
+      { id: 'x.pin', label: 'PIN', group: 'identity', type: 'text', secret: true },
+    ]),
+    values: {},
+  };
+  const realWrite = session.writeSettings;
+  session.writeSettings = async (/** @type {any[]} */ changes) => changes.map((ch) => ({ id: ch.id, ok: ch.value !== 'bad' }));
+  await c.writeSettings(
+    [
+      { id: 'x.serial', value: 'R631ZEB4' },
+      { id: 'x.user', value: 'bad' },
+      { id: 'x.pin', value: '1234' },
+    ],
+    { quiet: true },
+  );
+  assert.deepEqual(c.storage.get('deviceOptions', {}), { 'ble:ble-dev-1': { 'x.serial': 'R631ZEB4' } }, 'only accepted remember fields');
+  await c.writeSettings([{ id: 'x.user', value: '42' }], { quiet: true });
+  assert.deepEqual(c.storage.get('deviceOptions', {})['ble:ble-dev-1'], { 'x.serial': 'R631ZEB4', 'x.user': '42' });
+  // The next connection to this device gets them as driver options.
+  /** @type {any} */
+  let target = null;
+  const realConnect = session.connect;
+  session.connect = async (/** @type {any} */ t) => {
+    target = t;
+  };
+  session.target = null;
+  const next = new AppController();
+  /** @type {any} */ (next.session).connect = session.connect;
+  /** @type {any} */ (next).providers = { ...next.providers, ble: { get: () => handle } };
+  await next.connectScannedDevice(/** @type {any} */ ({ id: handle.id, name: handle.name }), 'auto');
+  assert.deepEqual(target?.options, { 'x.serial': 'R631ZEB4', 'x.user': '42' });
+  // Forgetting the device forgets them.
+  next.forgetRecent(/** @type {any} */ ({ id: handle.id, kind: 'ble', name: handle.name }));
+  assert.deepEqual(next.storage.get('deviceOptions', {}), {});
+  session.connect = realConnect;
+  session.writeSettings = realWrite;
+});
+
+test('the EcoFlow demo logs in with the login data its definition gives', async () => {
+  const c = await connected('ecoflow-ble');
+  assert.equal(c.state.settings.values?.['ecoflow.serial'], 'R631ZEB4ZE7Q0001');
+  assert.equal(c.state.settings.notice, null);
+  assert.ok(c.state.settings.values?.['station.charge_limit'] >= 50);
+  // A demo link has no device id: nothing is kept for it.
+  await c.writeSettings([{ id: 'ecoflow.serial', value: 'R631ZEB4ZE7Q0001' }], { quiet: true });
+  assert.deepEqual(c.storage.get('deviceOptions', {}), {});
+  await c.disconnect();
+});

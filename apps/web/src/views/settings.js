@@ -414,6 +414,10 @@ export class ViewSettings extends UiElement {
    */
   #notice(settings) {
     const field = settings.passwordField;
+    const f = field ? fieldMap(this.#schema).get(field) : undefined;
+    // Usually a password; a driver may ask for another kept value (a serial number) the same way.
+    const secret = !f || !!f.secret || /password/i.test(field);
+    const label = f ? t(f.label) : t('BMS password');
     return html`<div class="notice" role="status">
       ${icon('warning', { size: 18 })}
       <div class="notice-body">
@@ -422,13 +426,13 @@ export class ViewSettings extends UiElement {
           ? html`<form class="login" @submit=${(/** @type {SubmitEvent} */ e) => this.#login(e, field)}>
               <input
                 class="input"
-                type="password"
+                type=${secret ? 'password' : 'text'}
                 name="password"
-                autocomplete="current-password"
+                autocomplete=${secret ? 'current-password' : 'off'}
                 required
-                maxlength=${fieldMap(this.#schema).get(field)?.maxLength ?? 64}
-                aria-label=${t('BMS password')}
-                placeholder=${t('BMS password')}
+                maxlength=${f?.maxLength ?? 64}
+                aria-label=${label}
+                placeholder=${label}
               />
               <button class="btn small primary" type="submit" ?disabled=${settings.loading || this.loggingIn}>${icon('link', { size: 16 })}${t('Log in and read')}</button>
             </form>`

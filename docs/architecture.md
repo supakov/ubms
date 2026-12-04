@@ -148,7 +148,12 @@ Selection in the UI is `auto`, a whole brand (`family:jk`) or one protocol (`jk-
 `family:` prefix matters when a driver id equals its family id (`ant`, `daly`). Serial targets
 may carry options such as the RS485 device address or board number (`options.address`,
 `options.board`); the same options object is shared by every driver instance created for that
-target, so drivers can keep app-local values (for example a password) across reconnects.
+target, so drivers can keep app-local values (for example a password) across reconnects. A
+setting field with `remember: true` goes one step further: the app stores its written value per
+device (Bluetooth device id or serial port) and puts it into the options of the next connection
+under the field id, for login data only the user can supply (the serial number and account user
+id of an EcoFlow station). Forgetting the device in Recent devices forgets these values too. A
+`demo` entry may give `options()` for simulators that need such data.
 
 **Bluetooth.** `DriverRegistry.bleRequest()` builds the chooser request: name prefix and
 service filters of the selected drivers, plus every GATT service any candidate might use as

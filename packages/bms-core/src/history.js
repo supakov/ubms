@@ -1,5 +1,5 @@
 import { msg } from './msg.js';
-import { round } from './model.js';
+import { round, portTotals } from './model.js';
 
 /**
  * Fixed-size time series of key values for small charts (sparklines) and trend views.
@@ -13,6 +13,8 @@ import { round } from './model.js';
  * @property {number} [cellMin]
  * @property {number} [cellMax]
  * @property {number} [tempMax]
+ * @property {number} [input] power station input power, W
+ * @property {number} [output] power station output power, W
  */
 export class HistoryBuffer {
   /** @param {number} [capacity] number of points kept */
@@ -25,6 +27,7 @@ export class HistoryBuffer {
   /** @param {import('./model.js').BmsSnapshot} s */
   push(s) {
     const temps = s.temperatures?.map((t) => t.value).filter(Number.isFinite) ?? [];
+    const flow = s.ports?.length ? portTotals(s.ports) : { input: undefined, output: undefined };
     this.points.push({
       t: s.timestamp,
       voltage: s.voltage,
@@ -34,6 +37,8 @@ export class HistoryBuffer {
       cellMin: s.cellStats?.min,
       cellMax: s.cellStats?.max,
       tempMax: temps.length ? Math.max(...temps) : undefined,
+      input: flow.input,
+      output: flow.output,
     });
     if (this.points.length > this.capacity) this.points.splice(0, this.points.length - this.capacity);
   }
@@ -84,6 +89,8 @@ export class HistoryBuffer {
  * @property {Array<number|null>} [tc] temperatures in snapshot order, degrees Celsius (1 decimal)
  * @property {number} [bi] balance current, A (3 decimals)
  * @property {number} [cap] remaining capacity, Ah (2 decimals)
+ * @property {number} [pin] power station: total input power, W (1 decimal)
+ * @property {number} [pout] power station: total output power, W (1 decimal)
  * @property {Record<string, number>} [x] driver extra values marked with `chart` (model.js
  *   ExtraValue), by extra id, rounded to their decimals
  */
@@ -127,6 +134,11 @@ export function historyRecord(s) {
   if (Array.isArray(s.temperatures) && s.temperatures.length) r.tc = s.temperatures.map((x) => num(x?.value, 1) ?? null);
   put('bi', num(s.balanceCurrent, 3));
   put('cap', num(s.capacityRemaining, 2));
+  if (s.ports?.length) {
+    const { input, output } = portTotals(s.ports);
+    put('pin', num(input, 1));
+    put('pout', num(output, 1));
+  }
   /** @type {Record<string, number>} */
   const x = {};
   for (const [id, chart] of chartedExtras(s.extra)) {
@@ -187,6 +199,7 @@ export const HISTORY_GROUPS = /** @type {HistoryGroup[]} */ ([
   { id: 'voltage', label: msg('Voltage'), unit: 'V' },
   { id: 'current', label: msg('Current'), unit: 'A' },
   { id: 'power', label: msg('Power'), unit: 'W' },
+  { id: 'flow', label: msg('Input and output power'), unit: 'W' },
   { id: 'soc', label: msg('State of charge'), unit: '%' },
   { id: 'cells', label: msg('Cell voltages'), unit: 'V' },
   { id: 'cellDelta', label: msg('Cell difference'), unit: 'mV' },
@@ -210,6 +223,8 @@ export const HISTORY_SERIES = [
   { id: 'voltage', label: msg('Voltage'), unit: 'V', decimals: 3, group: 'voltage', pick: (r) => finite(r.u) },
   { id: 'current', label: msg('Current'), unit: 'A', decimals: 3, group: 'current', pick: (r) => finite(r.i) },
   { id: 'power', label: msg('Power'), unit: 'W', decimals: 1, group: 'power', pick: (r) => finite(r.p) },
+  { id: 'inputPower', label: msg('Input power'), unit: 'W', decimals: 1, group: 'flow', pick: (r) => finite(r.pin) },
+  { id: 'outputPower', label: msg('Output power'), unit: 'W', decimals: 1, group: 'flow', pick: (r) => finite(r.pout) },
   { id: 'soc', label: msg('State of charge'), unit: '%', decimals: 1, group: 'soc', pick: (r) => finite(r.soc) },
   { id: 'cellMin', label: msg('Lowest cell'), unit: 'V', decimals: 3, group: 'cells', pick: (r) => finite(r.cmin) },
   { id: 'cellMax', label: msg('Highest cell'), unit: 'V', decimals: 3, group: 'cells', pick: (r) => finite(r.cmax) },

@@ -20,6 +20,7 @@ export const SETTING_GROUPS = {
   balancing: { label: msg('Balancing'), icon: 'balance', description: msg('Cell balancer behaviour') },
   capacity: { label: msg('Capacity and SOC'), icon: 'gauge', description: msg('Capacity, state of charge and cycle settings') },
   controls: { label: msg('Switches'), icon: 'power', description: msg('MOSFET and feature switches') },
+  station: { label: msg('Power station'), icon: 'power', description: msg('Charge limits, charging power and other power station settings') },
   system: { label: msg('System'), icon: 'chip', description: msg('Cell count, sensors, sleep and communication') },
   identity: { label: msg('Device identity'), icon: 'tag', description: msg('Name, passwords and production data') },
   calibration: { label: msg('Calibration'), icon: 'ruler', description: msg('Voltage, current and SOC calibration') },
@@ -103,6 +104,14 @@ export const SETTINGS = {
   'switch.heater': { label: msg('Heater'), group: 'controls', type: 'boolean' },
   'switch.buzzer': { label: msg('Buzzer'), group: 'controls', type: 'boolean' },
   'switch.display': { label: msg('Display always on'), group: 'controls', type: 'boolean' },
+  'switch.ac_output': { label: msg('AC output'), group: 'controls', type: 'boolean', description: msg('The AC outlets of a power station (inverter).') },
+  'switch.dc_output': { label: msg('DC output'), group: 'controls', type: 'boolean', description: msg('The DC outlets of a power station (12 V and USB, unless they have their own switches).') },
+  'switch.usb_output': { label: msg('USB output'), group: 'controls', type: 'boolean' },
+  'switch.car_output': { label: msg('12 V output'), group: 'controls', type: 'boolean', description: msg('The 12 V car socket of a power station.') },
+  // Power stations
+  'station.charge_limit': { label: msg('Charge limit'), group: 'station', unit: '%', decimals: 0, description: msg('Charging stops at this state of charge.') },
+  'station.discharge_limit': { label: msg('Discharge limit'), group: 'station', unit: '%', decimals: 0, description: msg('The outputs switch off at this state of charge.') },
+  'station.ac_charge_power': { label: msg('AC charging power'), group: 'station', unit: 'W', decimals: 0, description: msg('Charging power from the grid or a generator.') },
   // System
   'system.cell_count': { label: msg('Cell count'), group: 'system', decimals: 0 },
   'system.temp_sensor_count': { label: msg('Temperature sensor count'), group: 'system', decimals: 0 },

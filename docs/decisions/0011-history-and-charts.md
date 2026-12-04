@@ -47,6 +47,10 @@ Driver specific values join the history when the driver marks the extra value wi
 view gives each one its own card. A value shown as text gives the number to chart in `chart`
 (the Atorch duration is shown as 1:02:03 and charted in minutes).
 
+Power stations (`deviceType: 'powerstation'`) store the totals of their snapshot `ports` as
+`pin` (input power, W) and `pout` (output power, W); the Charts view shows both on one card,
+"Input and output power".
+
 ### Device key
 
 - `sn:<family>:<serial number>` when the device reports a usable serial number (not empty, not

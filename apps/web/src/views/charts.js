@@ -101,7 +101,7 @@ const COLORS = {
 };
 
 /** Groups whose y axis always includes zero (signed values). */
-const ZERO_GROUPS = new Set(['current', 'power', 'balance']);
+const ZERO_GROUPS = new Set(['current', 'power', 'flow', 'balance']);
 
 /**
  * Index of the first record with t >= time.

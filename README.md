@@ -15,7 +15,7 @@ UART and RS485 through USB adapters), shows live data and reads and writes the d
 
 Supported devices: **JK BMS** (Jikong), **ANT BMS**, **Daly BMS**, **JBD BMS** (and the brands built
 on it), **Seplos BMS**, **KS BMS** boards (KS48100 and similar, experimental), **Deye** batteries, active balancers from **JK**, **NEEY** (Heltec) and **Daly**, **Atorch** meters
-and electronic loads.
+and electronic loads, **BLUETTI** and **Fossibot** (AFERIY, Sydpower) power stations (experimental).
 
 | Driver | Devices and protocol | Links | Settings (writable / read only / actions) |
 | --- | --- | --- | --- |
@@ -37,6 +37,8 @@ and electronic loads.
 | `seplos-v2-ble` | Seplos BMS version 2 through its Bluetooth module (binary 7E frames) | Bluetooth | 150 / 1 / 0 |
 | `seplos-v2` | Seplos BMS version 2, ASCII "~20" protocol | RS485, RS232 | 150 / 1 / 0 |
 | `ks-ble` | KS BMS boards KS48100, KS48200, KS48300 in wall mounted 16S LiFePO4 packs ("lithium battery wifi" app), "7B" frames through the Bluetooth module (experimental) | Bluetooth | 0 / 43 / 0 |
+| `bluetti-ble` | BLUETTI power stations over Bluetooth, Modbus RTU: AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 (V1 registers) and AC180P, AC2A, AC60 and newer (V2 registers); units with encrypted Bluetooth (AC180, AC70, Elite and others) are recognised, not read (experimental) | Bluetooth | AC and DC output switches (read only where unconfirmed) |
+| `fossibot-ble` | Fossibot F2400 and F3600 Pro, AFERIY P210, P280 and P310 and other Sydpower stations with the original register map (experimental) | Bluetooth | 9 / 5 / 0 |
 | `deye-rs485` | Deye low voltage batteries (LVESS BMS: SE-G5.1 Pro, SE-F Pro-C, RW-M6.1, AI-W5.1 and others), "AA 55" protocol on the RS485 pins of the PCS port | RS485 | read only |
 | `deye-ble` | Deye batteries with Bluetooth (names `BAT...`), the same frames in an AES encrypted session | Bluetooth | read only |
 | `deye-can` | Deye batteries over the inverter CAN bus (Pylontech style frames) through an SLCAN USB-CAN adapter; chosen explicitly, never auto-detected | CAN (SLCAN adapter) | read only |

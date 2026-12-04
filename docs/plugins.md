@@ -110,7 +110,7 @@ The app checks each one:
 | `family` | required, same characters as `id`. A new family gets its own group in the type list; an existing family (`jk`) adds the driver to that brand. |
 | `vendor` | required, the brand name shown in the type list. |
 | `protocol` | required, English protocol label, for example `Acme (Bluetooth)`. |
-| `deviceType` | `bms`, `balancer` or `meter` (power meters and electronic loads). |
+| `deviceType` | `bms`, `balancer`, `meter` (power meters and electronic loads) or `powerstation` (portable power stations, with inputs and outputs in the snapshot `ports`). |
 | `description` | optional English text shown when the driver is chosen. |
 | `experimental` | optional boolean. |
 | `links` | at least one of `ble` and `serial`. |

@@ -1,6 +1,6 @@
 import { html, css, nothing } from 'lit';
 import { UiElement, define, sharedStyles, StoreController, icon, t, confirmDialog } from '@ubms/ui';
-import { fieldMap, msg } from '@ubms/bms-core';
+import { fieldMap, msg, portTotals } from '@ubms/bms-core';
 import { num, autoDecimals, hoursDuration } from '../format.js';
 import '../components/bms-widgets.js';
 
@@ -9,7 +9,25 @@ const SWITCHES = [
   { key: 'discharge', id: 'switch.discharge', label: msg('Discharge'), icon: 'power' },
   { key: 'balance', id: 'switch.balance', label: msg('Balancer'), icon: 'balance' },
   { key: 'heater', id: 'switch.heater', label: msg('Heater'), icon: 'flame' },
+  { key: 'acOutput', id: 'switch.ac_output', label: msg('AC output'), icon: 'plug' },
+  { key: 'dcOutput', id: 'switch.dc_output', label: msg('DC output'), icon: 'bolt' },
+  { key: 'usbOutput', id: 'switch.usb_output', label: msg('USB output'), icon: 'usb' },
+  { key: 'carOutput', id: 'switch.car_output', label: msg('12 V output'), icon: 'power' },
 ];
+
+/** Switches that cut the power of connected loads when they go off (asked before). */
+const LOAD_SWITCHES = new Set(['discharge', 'acOutput', 'dcOutput', 'usbOutput', 'carOutput']);
+
+/**
+ * Icon of a power station port by its id.
+ * @param {string} id
+ */
+function portIcon(id) {
+  if (/solar|pv/.test(id)) return 'sun';
+  if (/usb/.test(id)) return 'usb';
+  if (/^ac/.test(id)) return 'plug';
+  return 'bolt';
+}
 
 export class ViewOverview extends UiElement {
   static properties = {
@@ -193,6 +211,60 @@ export class ViewOverview extends UiElement {
       .waiting {
         padding: 40px 0;
       }
+      .flow {
+        display: grid;
+        /* Inputs and outputs side by side only where both columns keep the port names readable. */
+        grid-template-columns: repeat(auto-fit, minmax(17em, 1fr));
+        gap: 6px 18px;
+      }
+      .flow-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ui-text-muted);
+        padding-bottom: 4px;
+      }
+      .flow-head b {
+        font-variant-numeric: tabular-nums;
+      }
+      .flow-head.in b {
+        color: var(--ui-charge);
+      }
+      .flow-head.out b {
+        color: var(--ui-discharge);
+      }
+      .port {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 0;
+        border-top: 1px solid var(--ui-border);
+        font-size: 0.92rem;
+      }
+      .port > svg {
+        flex: none;
+        color: var(--ui-text-muted);
+      }
+      .port .pname {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .port .pval {
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .port .pval small {
+        font-weight: 500;
+        color: var(--ui-text-muted);
+      }
     `,
   ];
 
@@ -216,7 +288,7 @@ export class ViewOverview extends UiElement {
       return html`<ui-empty class="waiting" icon="clock" heading=${t('Waiting for data…')} text=${t('The first readings usually arrive within a few seconds.')}></ui-empty>`;
     }
     return html`<div class="grid">
-        ${this.#hero(s)} ${this.#alarms(s)} ${this.#switches(s)} ${this.#cells(s)} ${this.#temps(s)} ${this.#battery(s)} ${this.#trend()}
+        ${this.#hero(s)} ${this.#alarms(s)} ${this.#ports(s)} ${this.#switches(s)} ${this.#cells(s)} ${this.#temps(s)} ${this.#battery(s)} ${this.#trend()}
         ${this.#extra(s)}
       </div>
       <div class="other-device">
@@ -251,8 +323,37 @@ export class ViewOverview extends UiElement {
               </div>
             </ui-ring>`
           : nothing}
-        <div class="metrics">
-          <ui-stat label=${t('Voltage')} icon="battery" .value=${num(s.voltage, 2)} unit="V"></ui-stat>
+        <div class="metrics">${s.ports?.length ? this.#stationMetrics(s) : this.#batteryMetrics(s, currentTone)}</div>
+      </div>
+    </section>`;
+  }
+
+  /**
+   * Hero tiles of a power station: what flows in and out, and the time the device estimates.
+   * @param {import('@ubms/bms-core/model').BmsSnapshot} s
+   */
+  #stationMetrics(s) {
+    const { input, output } = portTotals(s.ports);
+    const time = s.state === 'charging' && s.timeToFull !== undefined ? s.timeToFull : s.timeToEmpty;
+    return html`<ui-stat label=${t('Input')} icon="download" .value=${num(input ?? 0, autoDecimals(input ?? 0, 0))} unit="W" tone=${input ? 'charge' : ''}></ui-stat>
+      <ui-stat label=${t('Output')} icon="upload" .value=${num(output ?? 0, autoDecimals(output ?? 0, 0))} unit="W" tone=${output ? 'discharge' : ''}></ui-stat>
+      ${s.voltage !== undefined ? html`<ui-stat label=${t('Battery voltage')} icon="battery" .value=${num(s.voltage, 1)} unit="V"></ui-stat>` : nothing}
+      ${time !== undefined
+        ? html`<ui-stat
+            label=${s.state === 'charging' && s.timeToFull !== undefined ? t('Time to full') : t('Time to empty')}
+            icon="clock"
+            .value=${hoursDuration(time)}
+          ></ui-stat>`
+        : nothing}`;
+  }
+
+  /**
+   * Hero tiles of a battery: voltage, current, power and the remaining capacity.
+   * @param {import('@ubms/bms-core/model').BmsSnapshot} s
+   * @param {string} currentTone
+   */
+  #batteryMetrics(s, currentTone) {
+    return html`<ui-stat label=${t('Voltage')} icon="battery" .value=${num(s.voltage, 2)} unit="V"></ui-stat>
           ${s.current != null
             ? html`<ui-stat label=${t('Current')} icon="current" .value=${num(s.current, 2, { signed: true })} unit="A" tone=${currentTone}></ui-stat>`
             : nothing}
@@ -269,8 +370,54 @@ export class ViewOverview extends UiElement {
               ></ui-stat>`
             : s.cellStats
               ? html`<ui-stat label=${t('Cell difference')} icon="cells" .value=${num(s.cellStats.delta * 1000, 0)} unit="mV"></ui-stat>`
-              : nothing}
-        </div>
+              : nothing}`;
+  }
+
+  /**
+   * Inputs and outputs of a power station with their power and state.
+   * @param {import('@ubms/bms-core/model').BmsSnapshot} s
+   */
+  #ports(s) {
+    const ports = s.ports ?? [];
+    if (!ports.length) return nothing;
+    const { input, output } = portTotals(ports);
+    /** @param {import('@ubms/bms-core/model').PowerPort} p */
+    const row = (p) => {
+      const off = p.on === false;
+      const detail = [p.voltage !== undefined ? `${num(p.voltage, 1)} V` : '', p.current !== undefined ? `${num(p.current, 1)} A` : '']
+        .filter(Boolean)
+        .join(' · ');
+      return html`<div class="port">
+        ${icon(portIcon(p.id), { size: 16 })}
+        <span class="pname">${t(p.label)}</span>
+        <span class="pval"
+          >${off
+            ? html`<span class="state-dot off">${t('Off')}</span>`
+            : p.power !== undefined
+              ? html`${num(p.power, autoDecimals(p.power, 0))}<small> W</small>`
+              : p.on
+                ? html`<span class="state-dot on">${t('On')}</span>`
+                : '-'}${detail && !off ? html` <small>${detail}</small>` : nothing}</span
+        >
+      </div>`;
+    };
+    const ins = ports.filter((p) => p.direction === 'in');
+    const outs = ports.filter((p) => p.direction === 'out');
+    return html`<section class="card">
+      <h2>${icon('bolt', { size: 18 })}${t('Power flow')}</h2>
+      <div class="flow">
+        ${ins.length
+          ? html`<div>
+              <div class="flow-head in"><span>${t('Inputs')}</span><b>${num(input ?? 0, 0)} W</b></div>
+              ${ins.map(row)}
+            </div>`
+          : nothing}
+        ${outs.length
+          ? html`<div>
+              <div class="flow-head out"><span>${t('Outputs')}</span><b>${num(output ?? 0, 0)} W</b></div>
+              ${outs.map(row)}
+            </div>`
+          : nothing}
       </div>
     </section>`;
   }
@@ -319,15 +466,15 @@ export class ViewOverview extends UiElement {
    * @param {boolean} value
    */
   async #toggle(x, value) {
-    const mosfet = x.key === 'discharge' || x.key === 'charge';
+    const guarded = x.key === 'charge' || LOAD_SWITCHES.has(x.key);
     const driver = this.ctrl.session.driver;
     const f = driver ? fieldMap(driver.getSettingsSchema()).get(x.id) : undefined;
-    // Charge and discharge are confirmed when they go off; other switches the driver marks as
-    // dangerous (the NEEY balancer) both ways, like the Settings view does.
-    if ((!value && mosfet) || (f?.danger && !mosfet)) {
+    // Charge, discharge and the outputs of a power station are confirmed when they go off; other
+    // switches the driver marks as dangerous (the NEEY balancer) both ways, like the Settings view.
+    if ((!value && guarded) || (f?.danger && !guarded)) {
       const ok = await confirmDialog({
         title: value ? t('Turn on {name}?', { name: t(x.label) }) : t('Turn off {name}?', { name: t(x.label) }),
-        message: x.key === 'discharge' ? t('Connected loads will lose power.') : x.key === 'charge' ? t('The battery will stop accepting charge.') : f?.description ? t(f.description) : '',
+        message: LOAD_SWITCHES.has(x.key) ? t('Connected loads will lose power.') : x.key === 'charge' ? t('The battery will stop accepting charge.') : f?.description ? t(f.description) : '',
         confirmLabel: value ? t('Turn on') : t('Turn off'),
         danger: true,
       });
@@ -389,10 +536,22 @@ export class ViewOverview extends UiElement {
     const win = 10 * 60 * 1000;
     const current = h.series('current', win);
     const voltage = h.series('voltage', win);
-    if (current.length < 3 && voltage.length < 3) return nothing;
+    const input = h.series('input', win);
+    const output = h.series('output', win);
+    if (current.length < 3 && voltage.length < 3 && input.length < 3 && output.length < 3) return nothing;
     const last = current.at(-1)?.v ?? 0;
+    /** @param {Array<{ v: number }>} pts */
+    const range = (pts) => `${num(Math.min(...pts.map((p) => p.v)), 0)} / ${num(Math.max(...pts.map((p) => p.v)), 0)} W`;
     return html`<section class="card">
       <h2>${icon('current', { size: 18 })}${t('Last 10 minutes')}<a href="#/charts">${t('Charts')}</a></h2>
+      ${input.length > 2
+        ? html`<div class="trend-label"><span>${t('Input power')}</span><span>${range(input)}</span></div>
+            <ui-sparkline .points=${input} zero tone="charge"></ui-sparkline>`
+        : nothing}
+      ${output.length > 2
+        ? html`<div class="trend-label"><span>${t('Output power')}</span><span>${range(output)}</span></div>
+            <ui-sparkline .points=${output} zero tone="discharge"></ui-sparkline>`
+        : nothing}
       ${current.length > 2
         ? html`<div class="trend-label"><span>${t('Current')}</span><span>${num(Math.min(...current.map((p) => p.v)), 1)} / ${num(Math.max(...current.map((p) => p.v)), 1)} A</span></div>
             <ui-sparkline .points=${current} zero tone=${last > 0.15 ? 'charge' : last < -0.15 ? 'discharge' : ''}></ui-sparkline>`

@@ -125,7 +125,9 @@ time, reads everything back and reports per field whether the device really took
 `packages/bms-core/src/driver.js`. A **definition** is static metadata plus a factory:
 
 - `id`, `family` (brand: `jk`, `ant`, `daly` and so on), `vendor`, `protocol` label, `deviceType`
-  (`bms`, `balancer` or `meter`).
+  (`bms`, `balancer`, `meter` or `powerstation`). A power station reports its inputs and outputs
+  in the snapshot `ports` (power per port, output switch states); the Overview shows them as a
+  power flow card and the charts get an input and output power chart.
 - `links.ble`: GATT profiles (service, notify and write characteristics, write mode, chunk size),
   advertised name prefixes and patterns, advertised services, manufacturer ids.
 - `links.serial`: serial profiles to try (baud rate, framing), most likely first. `autoDetect:

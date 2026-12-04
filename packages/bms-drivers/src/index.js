@@ -7,6 +7,8 @@ import { dalyBalancerDrivers } from './daly-balancer/index.js';
 import { jbdDefinition, jbdUpRs485Definition } from './jbd/index.js';
 import { seplosDrivers } from './seplos/index.js';
 import { ksDrivers } from './ks/index.js';
+import { bluettiDrivers } from './bluetti/index.js';
+import { fossibotDrivers } from './fossibot/index.js';
 import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './deye/index.js';
 
 /**
@@ -30,6 +32,10 @@ import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './dey
  *   before `daly-modbus`, which would accept a balancer, then the Daly BMS drivers, then Seplos
  *   (its names BPxx, SPxxB, XZH rank first anyway). `ks-ble` sits right after `jbd`: KS modules
  *   advertise no recognisable name and answer only the 7B frames (docs/protocols/ks.md section 6).
+ *   BLUETTI power stations (`bluetti-ble`) come after Seplos: they advertise their model and serial
+ *   number, which ranks them first by name, so only a station without its name waits for the BMS
+ *   probes (docs/protocols/bluetti.md section 3.4).
+ * - A002 (Fossibot, AFERIY): no other family uses it, so `fossibot-ble` only matters for ties.
  * - FFF1 (Deye): no other family uses it, so `deye-ble` only matters for ties and sits after
  *   Seplos and before Atorch.
  * - Serial: the rare address based `jbd-up-rs485` after the Daly drivers, then `deye-rs485`
@@ -50,6 +56,8 @@ export const drivers = [
   jbdUpRs485Definition,
   deyeRs485Definition,
   ...seplosDrivers,
+  ...bluettiDrivers,
+  ...fossibotDrivers,
   deyeBleDefinition,
   deyeCanDefinition,
   ...atorchDrivers,

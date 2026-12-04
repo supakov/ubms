@@ -200,6 +200,7 @@ test('validation: bad definitions are rejected with a reason', () => {
     assert.match(p.message, expected, `${JSON.stringify(def?.id ?? def)}: ${p.message}`);
   }
   assert.equal(validateDefinition(valid(), taken, families), null);
+  for (const deviceType of ['balancer', 'meter', 'powerstation']) assert.equal(validateDefinition(valid({ deviceType }), taken, families), null, deviceType);
   assert.equal(validateDefinition(valid({ links: { serial: { profiles: [{ id: 's', baudRate: 9600, dataBits: 8, stopBits: 1, parity: 'none' }], autoDetect: false } } })), null);
   assert.equal(validateDefinition(valid({ family: 'jk' }), taken, families), null, 'a plugin may add a driver to a built-in family');
   const p = validateDefinition(valid({ links: { ble: { profiles: [{ id: 'x', service: 'zz', notify: 1, write: 1 }] } } }));

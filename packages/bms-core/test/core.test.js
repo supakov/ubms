@@ -9,6 +9,8 @@ import {
   field,
   cellStats,
   deriveSnapshot,
+  portTotals,
+  IDLE_POWER,
   coerce,
   validateValue,
   validateAll,
@@ -28,6 +30,27 @@ test('cellStats and deriveSnapshot', () => {
   assert.equal(d.timeToEmpty, 5);
   const c = deriveSnapshot({ timestamp: 1, voltage: 52, current: 20, capacityRemaining: 50, capacityNominal: 100 });
   assert.equal(c.timeToFull, 2.5);
+});
+
+test('portTotals and the state of a power station', () => {
+  assert.deepEqual(portTotals([]), { input: undefined, output: undefined });
+  assert.deepEqual(
+    portTotals([
+      { id: 'ac_in', label: 'AC input', direction: 'in', power: 100 },
+      { id: 'solar_in', label: 'Solar input', direction: 'in', power: -5 },
+      { id: 'ac_out', label: 'AC output', direction: 'out', power: 30 },
+      { id: 'usb_out', label: 'USB output', direction: 'out', power: NaN },
+    ]),
+    { input: 100, output: 30 },
+  );
+  const out = (power) => [{ id: 'ac_out', label: 'AC output', direction: 'out', power }];
+  assert.equal(deriveSnapshot({ timestamp: 1, ports: out(200) }).state, 'discharging');
+  assert.equal(deriveSnapshot({ timestamp: 1, ports: out(IDLE_POWER) }).state, 'idle');
+  assert.equal(deriveSnapshot({ timestamp: 1, ports: [{ id: 'ac_out', label: 'AC output', direction: 'out', on: true }] }).state, undefined);
+  // A state the driver reports wins over the ports.
+  assert.equal(deriveSnapshot({ timestamp: 1, state: 'charging', ports: out(200) }).state, 'charging');
+  // A current still decides when the device reports one.
+  assert.equal(deriveSnapshot({ timestamp: 1, voltage: 50, current: 4, ports: out(200) }).state, 'charging');
 });
 
 test('settings schema helpers', () => {

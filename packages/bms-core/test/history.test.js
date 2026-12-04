@@ -63,7 +63,7 @@ test('historyRecord: compact record with t first, rounded values, no absent keys
 test('HISTORY_SERIES pick values and convert the cell difference to mV', () => {
   const r = historyRecord(snapshot());
   const by = Object.fromEntries(HISTORY_SERIES.map((s) => [s.id, s]));
-  assert.deepEqual(Object.keys(by), ['voltage', 'current', 'power', 'soc', 'cellMin', 'cellMax', 'cellAvg', 'cellDelta', 'balanceCurrent', 'capacity']);
+  assert.deepEqual(Object.keys(by), ['voltage', 'current', 'power', 'inputPower', 'outputPower', 'soc', 'cellMin', 'cellMax', 'cellAvg', 'cellDelta', 'balanceCurrent', 'capacity']);
   assert.equal(by.voltage.pick(r), 53.123);
   assert.equal(by.cellDelta.pick(r), 14.9);
   assert.equal(by.cellDelta.unit, 'mV');
@@ -75,8 +75,34 @@ test('HISTORY_SERIES pick values and convert the cell difference to mV', () => {
   }
   assert.deepEqual(
     HISTORY_GROUPS.map((g) => g.id),
-    ['voltage', 'current', 'power', 'soc', 'cells', 'cellDelta', 'temperature', 'balance', 'capacity'],
+    ['voltage', 'current', 'power', 'flow', 'soc', 'cells', 'cellDelta', 'temperature', 'balance', 'capacity'],
   );
+});
+
+test('power station ports: totals in the record, the live buffer and the flow series', () => {
+  const ports = [
+    { id: 'ac_in', label: 'AC input', direction: 'in', power: 400.04 },
+    { id: 'solar_in', label: 'Solar input', direction: 'in', power: 120 },
+    { id: 'ac_out', label: 'AC output', direction: 'out', power: 85.26, on: true },
+    { id: 'dc_out', label: 'DC output', direction: 'out', on: false },
+  ];
+  const s = deriveSnapshot({ timestamp: 10, soc: 50, ports });
+  assert.equal(s.state, 'charging');
+  const r = historyRecord(s);
+  assert.equal(r.pin, 520);
+  assert.equal(r.pout, 85.3);
+  const by = Object.fromEntries(HISTORY_SERIES.map((x) => [x.id, x]));
+  assert.equal(by.inputPower.pick(r), 520);
+  assert.equal(by.outputPower.pick(r), 85.3);
+  assert.ok(!('pin' in historyRecord({ timestamp: 1, voltage: 12 })));
+  // Only inputs report power: the output total stays absent, not 0.
+  const inOnly = historyRecord(deriveSnapshot({ timestamp: 1, ports: [{ id: 'ac_in', label: 'AC input', direction: 'in', power: 3 }] }));
+  assert.equal(inOnly.pin, 3);
+  assert.ok(!('pout' in inOnly));
+  const buf = new HistoryBuffer(10);
+  buf.push(s);
+  assert.deepEqual(buf.series('input'), [{ t: 10, v: 520.04 }]);
+  assert.deepEqual(buf.series('output'), [{ t: 10, v: 85.26 }]);
 });
 
 test('cellSeries and temperatureSeries', () => {

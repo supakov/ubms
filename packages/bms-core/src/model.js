@@ -34,6 +34,19 @@
  * @property {boolean} [balance]
  * @property {boolean} [heater]
  * @property {boolean} [precharge]
+ * @property {boolean} [acOutput] power stations: AC (inverter) outlets
+ * @property {boolean} [dcOutput] power stations: DC outlets (12 V and USB when one switch covers both)
+ * @property {boolean} [usbOutput] power stations with a separate USB switch
+ * @property {boolean} [carOutput] power stations with a separate 12 V car socket switch
+ *
+ * @typedef {Object} PowerPort one input or output of a power station
+ * @property {string} id stable id, for example 'ac_in', 'solar_in', 'ac_out', 'dc_out', 'usb_out'
+ * @property {string} label English label (translated by the UI)
+ * @property {'in'|'out'} direction
+ * @property {number} [power] W, never negative
+ * @property {number} [voltage] V
+ * @property {number} [current] A
+ * @property {boolean} [on] an output that is switched on (outputs only)
  *
  * @typedef {Object} CellStats
  * @property {number} count
@@ -67,10 +80,13 @@
  * @property {SwitchStates} [switches]
  * @property {AlarmState[]} [alarms] active alarms only
  * @property {Record<string, ExtraValue>} [extra] driver specific values
+ * @property {PowerPort[]} [ports] power stations: inputs and outputs
  * @property {CellStats} [cellStats] derived
- * @property {'charging'|'discharging'|'idle'} [state] derived
- * @property {number} [timeToFull] hours, derived estimate
- * @property {number} [timeToEmpty] hours, derived estimate
+ * @property {'charging'|'discharging'|'idle'} [state] derived from the current, or from the ports
+ *   when there is no current; a driver may set it when the device reports it
+ * @property {number} [timeToFull] hours, derived estimate unless the driver sets it (devices that
+ *   report their own estimate)
+ * @property {number} [timeToEmpty] hours, derived estimate unless the driver sets it
  *
  * @typedef {Object} DeviceInfo
  * @property {string} [vendor]
@@ -119,6 +135,28 @@ export function cellStats(cells) {
 /** Current below this magnitude (A) counts as idle. */
 export const IDLE_CURRENT = 0.15;
 
+/** Difference of input and output power (W) below which a power station counts as idle. */
+export const IDLE_POWER = 5;
+
+/**
+ * Total input and output power of a power station's ports (W); a negative port power counts as 0.
+ * A direction without any port that reports its power gives undefined.
+ * @param {PowerPort[] | undefined} ports
+ * @returns {{ input: number | undefined, output: number | undefined }}
+ */
+export function portTotals(ports) {
+  /** @param {'in'|'out'} dir */
+  const total = (dir) => {
+    /** @type {number | undefined} */
+    let sum;
+    for (const p of ports ?? []) {
+      if (p?.direction === dir && typeof p.power === 'number' && Number.isFinite(p.power)) sum = (sum ?? 0) + Math.max(0, p.power);
+    }
+    return sum;
+  };
+  return { input: total('in'), output: total('out') };
+}
+
 /**
  * Fill in derived values (cell statistics, power, state, time estimates).
  * Returns a new object; the input is not modified.
@@ -139,6 +177,13 @@ export function deriveSnapshot(s) {
     if (out.state === 'discharging' && Number.isFinite(remaining)) out.timeToEmpty = /** @type {number} */ (remaining) / -i;
     if (out.state === 'charging' && Number.isFinite(remaining) && Number.isFinite(full)) {
       out.timeToFull = Math.max(0, /** @type {number} */ (full) - /** @type {number} */ (remaining)) / i;
+    }
+  } else if (out.state === undefined && s.ports?.length) {
+    // A power station without a battery current: compare what flows in and out.
+    const { input, output } = portTotals(s.ports);
+    if (input !== undefined || output !== undefined) {
+      const net = (input ?? 0) - (output ?? 0);
+      out.state = net > IDLE_POWER ? 'charging' : net < -IDLE_POWER ? 'discharging' : 'idle';
     }
   }
   return out;

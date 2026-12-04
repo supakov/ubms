@@ -16,6 +16,8 @@ the frames in `packages/bms-drivers/test/vectors/<family>.json` are the referenc
 | JBD BMS | [jbd.md](jbd.md) | DD A5 protocol, UP series Modbus style protocol | BLE, UART, RS485 |
 | Seplos BMS | [seplos.md](seplos.md) | version 2 ASCII and its Bluetooth binary form, version 3 Modbus RTU | BLE, RS485, RS232 |
 | KS BMS (KS48100, KS48200, KS48300) | [ks.md](ks.md) | 7B frames | BLE |
+| BLUETTI power stations | [bluetti.md](bluetti.md) | Modbus RTU, register layouts V1 (AC200PL and siblings) and V2 (AC180 and newer); the encrypted layer is recognised, not implemented | BLE |
+| Fossibot, AFERIY, Sydpower power stations | [fossibot.md](fossibot.md) | original ("V0") register map, Modbus-like frames with address 0x11 | BLE |
 | Deye batteries | [deye.md](deye.md) | AA 55 protocol (RS485 and AES encrypted Bluetooth), PCS CAN broadcast (Pylontech style) | RS485, BLE, CAN through SLCAN |
 
 ## Drivers
@@ -40,6 +42,8 @@ the frames in `packages/bms-drivers/test/vectors/<family>.json` are the referenc
 | `seplos-v3` | Seplos | version 3 | Modbus function 0x04 and 0x01 reads |
 | `seplos-v2-ble` | Seplos | version 2 over Bluetooth | 0x51 and 0x61 reads |
 | `seplos-v2` | Seplos | version 2 ASCII | 0x51 and 0x42 reads at 19200, then 9600 baud |
+| `bluetti-ble` | BLUETTI | V1 and V2 | read of the device type at register 110 (V2), then 10 (V1); the advertised model and serial number rank it first, without them it comes after the FF00 BMS drivers |
+| `fossibot-ble` | Fossibot | V0 | read of the 80 input registers `11 04 00 00 00 50`, plausible SOC; the only driver on service A002 |
 | `deye-ble` | Deye | AA 55 in an AES session | handshake message `random`, only a Deye BMS computes the expected cipher block from the advertised name |
 | `deye-can` | Deye | PCS CAN through SLCAN | explicit selection only (`autoDetect: false`); opens the adapter listen-only and never transmits a CAN frame |
 | `atorch` | Atorch | FF 55 | listens for a report for up to 3 s and never writes; registered last |
@@ -53,8 +57,8 @@ The table lists the drivers in detection order, which is the registration order 
   unified model: volts, amperes, watts, ampere hours, degrees Celsius, percent, seconds. Current
   is positive while charging in the model, whatever the device convention is.
 - **Shared Bluetooth UUIDs.** JK BMS and ANT BMS both use service `FFE0` with characteristic
-  `FFE1`. Detection therefore always validates the answer (preamble, length, checksum, function)
-  instead of trusting UUIDs or names.
+  `FFE1`; JBD, KS and BLUETTI share `FF00` with `FF01` and `FF02`. Detection therefore always
+  validates the answer (preamble, length, checksum, function) instead of trusting UUIDs or names.
 - **Fragmentation.** BLE notifications carry 20 bytes unless a larger MTU was negotiated, and
   devices may split or merge frames arbitrarily. Every driver uses a `FrameAssembler` that finds
   the frame start, reads the length and validates the checksum (see

@@ -148,8 +148,9 @@ export class UbmsApp extends UiElement {
       soc: s.snapshot?.soc,
       alarms: s.snapshot?.alarms?.filter((a) => a.severity !== 'info').length ?? 0,
       worst: worstSeverity(s.snapshot?.alarms),
-      // Meters (Atorch and similar) have no cells: hide the Cells tab for them.
-      hasCells: !!s.snapshot?.cells?.length || (s.device?.deviceType ?? 'bms') !== 'meter',
+      // Meters (Atorch and similar) and most power stations have no cells: hide the Cells tab
+      // for them unless the device reports cell voltages.
+      hasCells: !!s.snapshot?.cells?.length || !['meter', 'powerstation'].includes(s.device?.deviceType ?? 'bms'),
       info: s.info,
     }));
     this.nav = new StoreController(this, router, (s) => s.route);

@@ -106,7 +106,7 @@ export const BRIDGE_ERRORS = [
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Selection value of the type selector (registry.js select()) that a driver id must not take. */
 const RESERVED_IDS = new Set(['auto']);
-const DEVICE_TYPES = ['bms', 'balancer', 'meter'];
+const DEVICE_TYPES = ['bms', 'balancer', 'meter', 'powerstation'];
 const WRITE_MODES = ['auto', 'with-response', 'without-response', 'prefer-without-response'];
 const FULL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -280,7 +280,7 @@ export function validateDefinition(def, taken = new Map(), families = new Set())
     if (!isText(def[key])) return problem(msg('Driver {id}: {field} must be a non-empty string'), { id, field: key });
   }
   if (!ID_PATTERN.test(def.family)) return invalid(id, 'family');
-  if (!DEVICE_TYPES.includes(def.deviceType)) return problem(msg('Driver {id}: deviceType must be bms, balancer or meter'), { id });
+  if (!DEVICE_TYPES.includes(def.deviceType)) return problem(msg('Driver {id}: deviceType must be bms, balancer, meter or powerstation'), { id });
   if (def.description !== undefined && typeof def.description !== 'string') return invalid(id, 'description');
   if (def.experimental !== undefined && typeof def.experimental !== 'boolean') return invalid(id, 'experimental');
   if (typeof def.create !== 'function') return problem(msg('Driver {id}: {field} must be a function'), { id, field: 'create' });

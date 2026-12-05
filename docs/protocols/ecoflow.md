@@ -272,9 +272,10 @@ frame type `0x10`.
 * Size: 65,280 bytes (= 255 rows x 256 bytes). SHA-256
   `3d1ba59b40c46bc86ba35fa231a3db196b448bbdfb1635c88ddd42f24abd4b2a`, MD5
   `7b670dee9677ca6dff5285656484dfa9` (two independent copies, identical).
-* This document neither repeats the bytes nor points to where copies are stored. The desktop app
-  reads the table from the key file `ecoflow-key-table.bin` (section 11,
-  [key-files.md](../key-files.md)); the hashes identify a correct copy.
+* ubms keeps the table in `packages/bms-drivers/src/ecoflow/key-table.js` as 255 rows of 256
+  bytes, one base64 string per row (row `r` is selected by `seed[1] = r + 1`, section 3.2). The
+  test `packages/bms-drivers/test/ecoflow-key-table.test.js` checks it against these hashes and
+  the session key vector of section 8.2. A key file can replace it (section 11).
 
 ### 3.4 Cipher
 
@@ -1034,7 +1035,7 @@ srand || seed (plain)      000102030405060708090a0b0c0d0e0f 0501
 ciphertext (key0, iv)      d876836fd9165a60fe13c684b49e574cf57d3d089978c18d40c9a9776510cb81
 [B] device frame (sim.)    5a5a0001230002d876836fd9165a60fe13c684b49e574cf57d3d089978c18d40c9a9776510cb8147de
 pos = 5*0x10 + 0*0x100     80
-KEYDATA[80..95]            (16 bytes of the table, not repeated here)
+KEYDATA[80..95]            (16 bytes of the table, see 3.3)
 session key                f18802e66add2c83f2de17ae87688120
   (seed 0f ff -> pos 65264, the last 16 bytes of the table)
 
@@ -1178,10 +1179,9 @@ What the driver does:
   Pro (first generation), Delta Pro Ultra, Smart Generator, extra batteries, X-Boost, energy
   backup and the statistics counters. A serial number of such a device gives its own message.
 
-**Key table.** ubms does not ship the key table of section 3.3: it was extracted from the vendor
-app. The desktop app reads it from the key file `ecoflow-key-table.bin` in its `keys` folder
-([key-files.md](../key-files.md)), checked by size and MD5. Without it the driver recognises
-EcoFlow stations, explains why it cannot read them and offers no login form; `ubms.html` in a
-browser never has the table. The demo mode and the tests pass a synthetic table to both the driver
-(connection option `ecoflowKeyTable`) and the simulator, which shows the whole session without
-the real table.
+**Key table.** The driver uses the table of section 3.3 built into ubms, in the browser and in
+the desktop app. A key file `ecoflow-key-table.bin` in the `keys` folder of the desktop app
+replaces it, for example if a newer EcoFlow app changes the table ([key-files.md](../key-files.md));
+only its size is checked. The demo mode and the tests pass a synthetic table to both the driver
+(connection option `ecoflowKeyTable`, which wins over both) and the simulator, which shows the
+whole session without the real table.

@@ -359,12 +359,16 @@ driver this means: everything is computable offline.
 ### 4.2 Constants
 
 Three static values take part. They come from the BLUETTI Android app, are the same for every
-unit and agree in four independent implementations of the encrypted layer (section 0). This
-document neither repeats them nor points to where they are stored, because they were extracted
-from the vendor app; ubms does not implement the encrypted layer (section 9). Their roles:
-`LOCAL_AES_KEY` (16 bytes, XORed with the challenge MD5 to make the temporary key),
-`PRIVATE_KEY_L1` (a P-256 scalar that signs the host's ephemeral public key) and `PUBLIC_KEY_K2`
-(the P-256 public key that verifies the device's signature).
+unit and agree in four independent implementations of the encrypted layer (section 0). ubms keeps
+them in `packages/bms-drivers/src/bluetti/keys.js`; the encrypted layer that would use them is not
+implemented yet (section 9). Their roles, and the SHA-256 of the bytes as kept there (the test
+`packages/bms-drivers/test/bluetti-keys.test.js` checks them):
+
+| Value | Bytes | Role | SHA-256 |
+|---|---|---|---|
+| `LOCAL_AES_KEY` | 16 | XORed with the challenge MD5 to make the temporary key (4.4) | `e09ca637194d166184c38f8fa10130af4f16c1e0e309968af42d97a5bb853046` |
+| `PRIVATE_KEY_L1` | 32 | P-256 scalar, big-endian, that signs the host's ephemeral public key | `29c134e2b3d76860bc92937cd41141931361b71ee2626de3e36ad1db1d3e171f` |
+| `PUBLIC_KEY_K2` | 64 | P-256 public key `X‖Y` that verifies the device's signature (the sources keep it as a 91-byte DER SubjectPublicKeyInfo, the same point) | `f850b3f8c5a513d8f85c7717f206acc2efb03eb5ba587cf23f8cb5ed830e2a26` |
 
 ### 4.3 Key exchange frames ("2A2A" frames)
 

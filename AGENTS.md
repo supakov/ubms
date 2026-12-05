@@ -30,10 +30,10 @@ the browser, native in the desktop app). Start with
   driver family (`jk.`, `ant.`, `daly.`).
 - Protocol facts belong in `docs/protocols/<name>.md` with sources. Do not guess offsets or
   registers: when something is unverified, say so in the spec and in a code comment.
-- Key material taken from vendor apps (keys, key tables) is never committed, and code and docs do
-  not point to the files or lines where others store it. Cite the projects as protocol sources;
-  record only sizes and hashes. The desktop app reads such material from key files, see
-  [docs/key-files.md](docs/key-files.md).
+- Static key material from vendor apps (keys, key tables) lives in the driver's source in a
+  representation of its own, never as a file copied from another project. The spec records its
+  size and SHA-256 (MD5 where the protocol uses it), and a test checks the source copy against the
+  spec. A key file of the desktop app may replace it, see [docs/key-files.md](docs/key-files.md).
 
 ## Before you finish
 

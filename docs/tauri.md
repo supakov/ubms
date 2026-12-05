@@ -298,9 +298,9 @@ Semantics:
 
 ### Key files
 
-Key files hold material that some encrypted device sessions need ([key-files.md](key-files.md)).
-The bridge only finds and reads them; `apps/web/src/keys.js` hands them to the drivers, which check
-them.
+Key files replace key material built into the drivers, for example after a vendor app changes it
+([key-files.md](key-files.md)). The bridge only finds and reads them; `apps/web/src/keys.js` hands
+them to the drivers, which check them.
 
 | Command | Arguments | Result |
 | --- | --- | --- |

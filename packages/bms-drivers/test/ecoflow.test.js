@@ -23,7 +23,8 @@ import { md5 } from '../src/common/crypto.js';
 import { decodeMessage, floatField, uint, varintField } from '../src/ecoflow/protobuf.js';
 import { isUnsupportedSerial, modelFromSerial } from '../src/ecoflow/models.js';
 import { mergeDisplay, mergeHeartbeat, stationSnapshot, valuesFromDisplay, valuesFromHeartbeats } from '../src/ecoflow/status.js';
-import { drivers, setKeyMaterial } from '../src/index.js';
+import { drivers, installKeyFiles, setKeyMaterial } from '../src/index.js';
+import { ecoflowKeyTable } from '../src/ecoflow/key-table.js';
 
 /** Lower case hex, like the vectors. @param {ArrayLike<number>} b */
 const hx = (b) => hex(Uint8Array.from(b)).toLowerCase();
@@ -405,24 +406,25 @@ test('session: a wrong user ID is refused with code 6', async () => {
   }
 });
 
-test('session: without the key table the station is recognised and the reason is shown', async () => {
-  const c = await connected({ options: { [SERIAL_FIELD]: DEMO_SERIAL, [USER_ID_FIELD]: DEMO_USER_ID } });
+test('session: without a table in the options the built-in one opens the session (spec 3.3)', async () => {
+  const c = await connected({ options: { [SERIAL_FIELD]: DEMO_SERIAL, [USER_ID_FIELD]: DEMO_USER_ID }, sim: { keyTable: ecoflowKeyTable() } });
   try {
     const driver = /** @type {any} */ (c.session.driver);
     assert.equal(c.session.definition?.id, 'ecoflow-ble');
-    assert.equal(driver.sessionReady, false);
+    assert.equal(driver.keyTable, ecoflowKeyTable());
+    assert.equal(driver.sessionReady, true);
+    assert.equal(driver.authed, true);
     await waitFor(() => c.snapshots.length > 0);
-    assert.match(c.snapshots.at(-1).alarms[0].label, /needs the key file ecoflow-key-table.bin/);
-    const settings = await c.session.loadSettings();
-    assert.equal(settings.passwordField, null);
+    assert.equal(c.snapshots.at(-1).alarms.length, 0);
   } finally {
     await c.close();
   }
 });
 
-test('session: the key table installed from a key file opens the session', async () => {
-  // installKeyFiles() would refuse the synthetic table (it checks the MD5 of the real one).
-  setKeyMaterial('ecoflow.keyTable', demoKeyTable());
+test('session: a table from a key file replaces the built-in one', async () => {
+  // The simulator uses the synthetic table, so only the replaced table opens the session.
+  const report = installKeyFiles([{ file: 'ecoflow-key-table.bin', bytes: demoKeyTable() }]);
+  assert.deepEqual(report.loaded.map((l) => l.id), ['ecoflow.keyTable']);
   const c = await connected({ options: { [SERIAL_FIELD]: DEMO_SERIAL, [USER_ID_FIELD]: DEMO_USER_ID } });
   try {
     const driver = /** @type {any} */ (c.session.driver);

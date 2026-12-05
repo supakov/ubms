@@ -1804,7 +1804,7 @@
   "The key files could not be read: {error}": "Не удалось прочитать файлы ключей: {error}",
   "The key file could not be read: {error}": "Не удалось прочитать файл ключа: {error}",
   "Key files": "Файлы ключей",
-  "Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.": "Некоторым зашифрованным сеансам устройств нужны файлы ключей; они читаются из этих папок при запуске. Перезапустите приложение после добавления или удаления файла.",
+  "A key file replaces key material built into a driver, for example after a vendor app changes it. Key files are read from these folders at start; restart the app after adding or removing a file.": "Файл ключа заменяет ключевые данные, встроенные в драйвер, например после того, как приложение производителя их изменило. Файлы ключей читаются из этих папок при запуске; перезапустите приложение после добавления или удаления файла.",
   "No key folder was found.": "Папка ключей не найдена.",
   "Loaded": "Загружен",
   "No key files are loaded.": "Файлы ключей не загружены.",
@@ -1812,6 +1812,5 @@
   "Not used by any driver: {files}": "Не используется ни одним драйвером: {files}",
   "EcoFlow session key table": "Таблица ключей сеанса EcoFlow",
   "The file has {size} bytes instead of {expected}.": "Размер файла {size} байт вместо {expected}.",
-  "The content of the file is not the expected one.": "Содержимое файла не то, которое ожидалось.",
-  "The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.": "Для зашифрованного сеанса EcoFlow нужен файл ключа ecoflow-key-table.bin в папке keys настольного приложения."
+  "The content of the file is not the expected one.": "Содержимое файла не то, которое ожидалось."
 }

@@ -45,13 +45,21 @@ test('key files: wrong size, wrong content and unknown names are reported, nothi
   assert.equal(keyMaterial('test.key'), null);
 });
 
-test('key files: the EcoFlow table is checked by size and MD5 (docs/protocols/ecoflow.md, spec 3.3)', () => {
+test('key files: a file that replaces the EcoFlow table is checked by size only (docs/key-files.md)', () => {
   const spec = KEY_FILES.find((s) => s.id === 'ecoflow.keyTable');
   assert.ok(spec);
   assert.equal(spec.file, 'ecoflow-key-table.bin');
   assert.equal(spec.size, 65280);
-  assert.match(spec.md5, /^[0-9a-f]{32}$/);
-  const report = installKeyFiles([{ file: 'ecoflow-key-table.bin', bytes: new Uint8Array(65280) }]);
-  assert.equal(report.rejected.length, 1, 'zeros are not the table');
+  assert.equal(spec.md5, undefined, 'a newer EcoFlow app may change the table');
+  const short = installKeyFiles([{ file: 'ecoflow-key-table.bin', bytes: new Uint8Array(65279) }]);
+  assert.equal(short.rejected.length, 1);
   assert.equal(keyMaterial('ecoflow.keyTable'), null);
+  try {
+    const other = Uint8Array.from({ length: 65280 }, (_, i) => i & 0xff);
+    const report = installKeyFiles([{ file: 'ECOFLOW-KEY-TABLE.BIN', bytes: other }]);
+    assert.deepEqual(report.loaded.map((l) => l.id), ['ecoflow.keyTable']);
+    assert.deepEqual(keyMaterial('ecoflow.keyTable'), other);
+  } finally {
+    setKeyMaterial('ecoflow.keyTable', null);
+  }
 });

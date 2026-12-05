@@ -50,6 +50,33 @@ export function ymd(y, m, d) {
   return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/**
+ * Decode standard base64 (padding optional) without browser APIs.
+ * @param {string} text
+ * @returns {Uint8Array}
+ */
+export function fromBase64(text) {
+  const clean = text.replace(/=+$/, '');
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let value = 0;
+  let bits = 0;
+  let o = 0;
+  for (const ch of clean) {
+    const v = BASE64.indexOf(ch);
+    if (v < 0) throw new Error(`Invalid base64 character "${ch}"`);
+    value = (value << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[o++] = (value >> bits) & 0xff;
+      value &= (1 << bits) - 1;
+    }
+  }
+  return out;
+}
+
 /**
  * Periodic timer helper for simulators (setInterval that can be stopped and is unref'd in Node).
  * @param {() => void} fn

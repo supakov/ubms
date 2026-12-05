@@ -145,7 +145,7 @@ export class ViewPlugins extends UiElement {
     return html`
       <div class="section-title">${t('Key files')}</div>
       <div class="card">
-        <p class="muted">${t('Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.')}</p>
+        <p class="muted">${t('A key file replaces key material built into a driver, for example after a vendor app changes it. Key files are read from these folders at start; restart the app after adding or removing a file.')}</p>
         ${dirs.length ? html`<ul>${dirs.map((d) => html`<li><code>${d}</code></li>`)}</ul>` : html`<p class="faint">${t('No key folder was found.')}</p>`}
         ${loaded.length
           ? loaded.map(

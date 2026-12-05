@@ -1798,7 +1798,7 @@
   "The key files could not be read: {error}": "Impossible de lire les fichiers de clés : {error}",
   "The key file could not be read: {error}": "Impossible de lire le fichier de clé : {error}",
   "Key files": "Fichiers de clés",
-  "Some encrypted device sessions need key files, which are read from these folders at start. Restart the app after adding or removing a file.": "Certaines sessions chiffrées d'appareils ont besoin de fichiers de clés, lus dans ces dossiers au démarrage. Redémarrez l'application après avoir ajouté ou retiré un fichier.",
+  "A key file replaces key material built into a driver, for example after a vendor app changes it. Key files are read from these folders at start; restart the app after adding or removing a file.": "Un fichier de clé remplace les données de clé intégrées à un pilote, par exemple après une modification par l'application du fabricant. Les fichiers de clés sont lus dans ces dossiers au démarrage ; redémarrez l'application après avoir ajouté ou retiré un fichier.",
   "No key folder was found.": "Aucun dossier de clés trouvé.",
   "Loaded": "Chargé",
   "No key files are loaded.": "Aucun fichier de clé n'est chargé.",
@@ -1806,6 +1806,5 @@
   "Not used by any driver: {files}": "Utilisé par aucun pilote : {files}",
   "EcoFlow session key table": "Table de clés de session EcoFlow",
   "The file has {size} bytes instead of {expected}.": "Le fichier fait {size} octets au lieu de {expected}.",
-  "The content of the file is not the expected one.": "Le contenu du fichier n'est pas celui attendu.",
-  "The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.": "La session chiffrée EcoFlow a besoin du fichier de clé ecoflow-key-table.bin dans le dossier keys de l'application de bureau."
+  "The content of the file is not the expected one.": "Le contenu du fichier n'est pas celui attendu."
 }

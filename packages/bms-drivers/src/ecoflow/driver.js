@@ -2,6 +2,7 @@ import { BaseDriver, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
 import { EcoflowCipher, authToken } from './crypto.js';
 import { keyMaterial } from '../common/key-files.js';
+import { ecoflowKeyTable } from './key-table.js';
 import { isUnsupportedSerial, modelFromSerial, normaliseSerial, NAME_PREFIXES } from './models.js';
 import { ENVELOPE, createAssembler, describe, describePacket, encodeEnvelope, encodePacket, envelopePayload, isEnvelope, parsePacket } from './protocol.js';
 import { varintField } from './protobuf.js';
@@ -36,7 +37,6 @@ export const ECOFLOW_VENDOR = 'EcoFlow';
 export const USER_ID_FIELD = 'ecoflow.user_id';
 export const SERIAL_FIELD = 'ecoflow.serial';
 
-const NO_KEYS = msg('The encrypted EcoFlow session needs the key file ecoflow-key-table.bin in the keys folder of the desktop app.');
 const LOGIN_NEEDED = msg('Enter the serial number and the user ID of the EcoFlow account in Settings to read this power station.');
 const SERIAL_NEEDED = msg('Enter the serial number of the power station (EcoFlow app: device settings, About).');
 const USER_ID_NEEDED = msg('Enter the user ID of the EcoFlow account that the power station is bound to.');
@@ -170,9 +170,10 @@ export class EcoflowDriver extends BaseDriver {
     super(definition, ctx);
     /** Shared with the other driver instances of this connection target (reconnects). */
     this.options = ctx.options ?? {};
-    /** @type {Uint8Array | null} */
-    // From the options (demo, tests), else from the key file of the desktop app (docs/key-files.md).
-    this.keyTable = this.options.ecoflowKeyTable ?? keyMaterial('ecoflow.keyTable');
+    // From the options (demo, tests), else a key file of the desktop app that replaces the
+    // built-in table (docs/key-files.md), else the built-in table (spec 3.3).
+    /** @type {Uint8Array} */
+    this.keyTable = this.options.ecoflowKeyTable ?? keyMaterial('ecoflow.keyTable') ?? ecoflowKeyTable();
     this.channel = new FrameChannel(ctx.link, {
       createAssembler: (h) => createAssembler(h),
       describe: (f) => describe(f),
@@ -309,7 +310,7 @@ export class EcoflowDriver extends BaseDriver {
 
   /**
    * Key exchange, step A (spec 3.2): accepted when the device answers with its public key. Then
-   * step B for the session key when the key table is present.
+   * step B for the session key.
    * @param {{ timeout?: number }} [opts]
    */
   async probe({ timeout = HANDSHAKE_TIMEOUT_MS } = {}) {
@@ -335,8 +336,7 @@ export class EcoflowDriver extends BaseDriver {
       this.cipher = cipher;
       const m = this.modelInfo;
       const info = this.publishInfo({ vendor: ECOFLOW_VENDOR, protocol: 'EcoFlow BLE', ...(m ? { model: m.model } : {}), ...(this.serial ? { serialNumber: this.serial } : {}) });
-      if (this.keyTable) await this.#sessionKey();
-      else this.log?.warn('EcoFlow: no key table (key file ecoflow-key-table.bin), the session cannot be opened', { source: this.definition.id });
+      await this.#sessionKey();
       return { variant: 'encrypted', confidence: 0.9, info };
     });
   }
@@ -350,7 +350,7 @@ export class EcoflowDriver extends BaseDriver {
         timeout: HANDSHAKE_TIMEOUT_MS,
         name: 'Key exchange: session key info',
       });
-      cipher.acceptKeyInfo(envelopePayload(reply).subarray(1), /** @type {Uint8Array} */ (this.keyTable));
+      cipher.acceptKeyInfo(envelopePayload(reply).subarray(1), this.keyTable);
       this.sessionReady = true;
       this.log?.event('EcoFlow: session key established', { source: this.definition.id });
     } catch (err) {
@@ -379,7 +379,7 @@ export class EcoflowDriver extends BaseDriver {
       this.authError = isUnsupportedSerial(this.serial) ? UNSUPPORTED_MODEL : UNKNOWN_MODEL;
       throw new Error(this.authError);
     }
-    if (!this.sessionReady) throw new Error(this.keyTable ? NO_SESSION : NO_KEYS);
+    if (!this.sessionReady) throw new Error(NO_SESSION);
     this.authError = null;
     const authDst = 0x35;
     const authStatus = this.#waitPacket((p) => p.src === authDst && p.cmdSet === 0x35, AUTH_TIMEOUT_MS);
@@ -445,7 +445,6 @@ export class EcoflowDriver extends BaseDriver {
 
   /** Why the driver cannot show data yet, or null. */
   #blocker() {
-    if (!this.keyTable) return NO_KEYS;
     if (!this.serial || !this.userId) return LOGIN_NEEDED;
     if (!this.modelInfo) return isUnsupportedSerial(this.serial) ? UNSUPPORTED_MODEL : UNKNOWN_MODEL;
     if (!this.sessionReady) return NO_SESSION;
@@ -479,7 +478,7 @@ export class EcoflowDriver extends BaseDriver {
     const blocker = this.authed ? null : this.#blocker();
     if (blocker) {
       this.settingsNotice = blocker === LOGIN_NEEDED ? (this.serial ? USER_ID_NEEDED : SERIAL_NEEDED) : blocker;
-      this.settingsPasswordField = blocker === NO_KEYS ? null : this.serial && this.modelInfo ? USER_ID_FIELD : SERIAL_FIELD;
+      this.settingsPasswordField = this.serial && this.modelInfo ? USER_ID_FIELD : SERIAL_FIELD;
       return out;
     }
     if (!this.authed) return out;

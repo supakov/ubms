@@ -3,10 +3,11 @@ import { fromHex, withTimeout } from '@ubms/transport';
 import { installKeyFiles } from '@ubms/bms-drivers';
 
 /**
- * Key files of the desktop app (docs/key-files.md): data that some encrypted device sessions need
- * and that ubms does not ship. The Rust side (`keys_list`, apps/desktop/src-tauri/src/keys.rs)
- * reads the `keys` folder next to the app; this module hands the files to the drivers
- * (`installKeyFiles` in packages/bms-drivers/src/common/key-files.js), which check them. Nothing
+ * Key files of the desktop app (docs/key-files.md): key material that replaces the copy built into
+ * a driver, for example after a vendor app changes it. The Rust side (`keys_list`,
+ * apps/desktop/src-tauri/src/keys.rs) reads the `keys` folder next to the app; this module hands
+ * the files to the drivers (`installKeyFiles` in packages/bms-drivers/src/common/key-files.js),
+ * which check them. Nothing
  * here throws: problems end up in the report (More, Plugins) and in the protocol log. Everything
  * except `loadDesktopKeys` runs in Node too, so the tests use the same path as the app.
  *

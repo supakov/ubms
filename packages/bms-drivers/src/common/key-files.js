@@ -3,17 +3,20 @@ import { hex } from '@ubms/transport';
 import { md5 } from './crypto.js';
 
 /**
- * Key files (docs/key-files.md): data that some encrypted device sessions need and that ubms does
- * not ship. The desktop app reads them from its `keys` folder (apps/web/src/keys.js) and installs
- * them here; drivers take them with `keyMaterial(id)` when a session starts. Every file is checked
- * by name, size and MD5, so a wrong file is reported at start instead of failing a session later.
+ * Key files (docs/key-files.md): key material that replaces the copy built into a driver, for
+ * example after a vendor app changes it. The desktop app reads them from its `keys` folder
+ * (apps/web/src/keys.js) and installs them here; drivers take them with `keyMaterial(id)` when a
+ * session starts and fall back to their built-in copy. Every file is checked by name and size,
+ * and by MD5 when the spec names one, so a wrong file is reported at start instead of failing a
+ * session later.
  *
  * @typedef {Object} KeyFileSpec
  * @property {string} id key used by the drivers
  * @property {string} file expected file name (compared case-insensitively)
  * @property {string} label msg() literal shown in the app
  * @property {number} size bytes
- * @property {string} md5 lower case hex digest of the expected content
+ * @property {string} [md5] lower case hex digest of the expected content; without it any content
+ *   of the right size is accepted (material that may change)
  *
  * @typedef {Object} KeyFileReport
  * @property {Array<{ file: string, id: string, label: string }>} loaded
@@ -27,8 +30,8 @@ export const KEY_FILES = Object.freeze([
     id: 'ecoflow.keyTable',
     file: 'ecoflow-key-table.bin',
     label: msg('EcoFlow session key table'),
+    // Size only: the file exists to replace the built-in table when the EcoFlow app changes it.
     size: 65280,
-    md5: '7b670dee9677ca6dff5285656484dfa9',
   }),
 ]);
 
@@ -55,7 +58,7 @@ export function installKeyFiles(files, specs = KEY_FILES) {
       report.rejected.push({ file, message: msg('The file has {size} bytes instead of {expected}.'), params: { size: bytes.length, expected: spec.size } });
       continue;
     }
-    if (hex(md5(bytes)).toLowerCase() !== spec.md5) {
+    if (spec.md5 && hex(md5(bytes)).toLowerCase() !== spec.md5) {
       report.rejected.push({ file, message: msg('The content of the file is not the expected one.'), params: {} });
       continue;
     }

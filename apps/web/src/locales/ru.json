@@ -1682,7 +1682,7 @@
   "AC standby time": "Время ожидания выхода AC",
   "Automatic shutdown": "Автоматическое выключение",
   "Battery voltage": "Напряжение батареи",
-  "BLUETTI power stations (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 and the V2 models such as AC180P) over Bluetooth: input and output power, state of charge, AC and DC output switches. Units with encrypted Bluetooth (for example AC180, AC70, Elite) are recognised but not read yet.": "Зарядные станции BLUETTI (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 и модели V2, например AC180P) по Bluetooth: входная и выходная мощность, уровень заряда, переключатели выходов AC и DC. Станции с шифрованным Bluetooth (например, AC180, AC70, Elite) распознаются, но пока не считываются.",
+  "BLUETTI power stations (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 and the V2 models such as AC180P) over Bluetooth: input and output power, state of charge, AC and DC output switches, also on units with encrypted Bluetooth (for example AC180, AC70, Elite).": "Зарядные станции BLUETTI (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 и модели V2, например AC180P) по Bluetooth: входная и выходная мощность, уровень заряда, переключатели выходов AC и DC, в том числе на станциях с шифрованным Bluetooth (например, AC180, AC70, Elite).",
   "BMS firmware": "Прошивка BMS",
   "Bypass C": "Байпас C",
   "Bypass D": "Байпас D",
@@ -1726,7 +1726,8 @@
   "The power station refused the value": "Зарядная станция отклонила значение",
   "The power station reports an error code": "Зарядная станция сообщает код ошибки",
   "The power station sent implausible data": "Зарядная станция прислала неправдоподобные данные",
-  "This BLUETTI unit encrypts its Bluetooth data. ubms cannot read encrypted units yet.": "Эта станция BLUETTI шифрует данные Bluetooth. ubms пока не умеет считывать зашифрованные станции.",
+  "The power station did not open the encrypted Bluetooth session. Reconnect to try again. If it keeps failing, its firmware may use keys that ubms does not know.": "Станция не открыла зашифрованный сеанс Bluetooth. Подключитесь заново, чтобы повторить попытку. Если ошибка повторяется, прошивка станции, возможно, использует ключи, которых ubms не знает.",
+  "The encrypted session is open, but the power station did not report a known model.": "Зашифрованный сеанс открыт, но станция не сообщила известную модель.",
   "USB output": "Выход USB",
   "BLUETTI Modbus (Bluetooth)": "BLUETTI Modbus (Bluetooth)",
   "SOS": "SOS",
@@ -1811,6 +1812,9 @@
   "Key file list": "Список файлов ключей",
   "Not used by any driver: {files}": "Не используется ни одним драйвером: {files}",
   "EcoFlow session key table": "Таблица ключей сеанса EcoFlow",
+  "BLUETTI local AES key": "Локальный ключ AES BLUETTI",
+  "BLUETTI app signing key (L1)": "Ключ подписи приложения BLUETTI (L1)",
+  "BLUETTI device key (K2)": "Ключ устройства BLUETTI (K2)",
   "The file has {size} bytes instead of {expected}.": "Размер файла {size} байт вместо {expected}.",
   "The content of the file is not the expected one.": "Содержимое файла не то, которое ожидалось."
 }

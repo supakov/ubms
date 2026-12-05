@@ -33,6 +33,10 @@ export const KEY_FILES = Object.freeze([
     // Size only: the file exists to replace the built-in table when the EcoFlow app changes it.
     size: 65280,
   }),
+  // BLUETTI encrypted layer (docs/protocols/bluetti.md, spec 4.2), size only for the same reason.
+  Object.freeze({ id: 'bluetti.localKey', file: 'bluetti-local-aes-key.bin', label: msg('BLUETTI local AES key'), size: 16 }),
+  Object.freeze({ id: 'bluetti.signingKey', file: 'bluetti-signing-key-l1.bin', label: msg('BLUETTI app signing key (L1)'), size: 32 }),
+  Object.freeze({ id: 'bluetti.deviceKey', file: 'bluetti-device-key-k2.bin', label: msg('BLUETTI device key (K2)'), size: 64 }),
 ]);
 
 /** @type {Map<string, Uint8Array>} */

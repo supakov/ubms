@@ -9,10 +9,10 @@ import { FrameAssembler, crc16Modbus } from '@ubms/transport';
  * values are big endian; values that span several registers (versions, serial numbers) put the
  * low word first (spec 2.3).
  *
- * Units with the newer IoT module wrap these frames in an encrypted layer (spec 4). That layer is
- * not implemented: such a unit sends the challenge `2A 2A 01 04 r0 r1 r2 r3 S S` right after the
- * notifications are enabled, which this module recognises so the driver can say why it gets no
- * data (spec 3.4).
+ * Units with the newer IoT module wrap these frames in an encrypted layer (spec 4): they send the
+ * challenge `2A 2A 01 04 r0 r1 r2 r3 S S` right after the notifications are enabled (spec 3.4).
+ * This module knows the plaintext key exchange frames; the envelopes and the handshake are in
+ * encryption.js.
  */
 
 export const ADDRESS = 0x01;
@@ -22,7 +22,24 @@ export const FN = Object.freeze({ READ: 0x03, WRITE: 0x06, WRITE_MULTI: 0x10 });
 /** Magic of the key exchange frames of the encrypted layer (spec 4.3). */
 export const KEX_MAGIC = 0x2a;
 /** Key exchange message types (spec 4.3). */
-export const KEX = Object.freeze({ CHALLENGE: 0x01 });
+export const KEX = Object.freeze({
+  CHALLENGE: 0x01,
+  CHALLENGE_RESPONSE: 0x02,
+  CHALLENGE_ACCEPTED: 0x03,
+  DEVICE_KEY: 0x04,
+  HOST_KEY: 0x05,
+  KEY_ACCEPTED: 0x06,
+});
+
+/** Names of the key exchange frames in the protocol log. @type {Record<number, string>} */
+const KEX_NAMES = {
+  [KEX.CHALLENGE]: 'Encryption challenge',
+  [KEX.CHALLENGE_RESPONSE]: 'Challenge response',
+  [KEX.CHALLENGE_ACCEPTED]: 'Challenge accepted',
+  [KEX.DEVICE_KEY]: 'Device public key',
+  [KEX.HOST_KEY]: 'Host public key',
+  [KEX.KEY_ACCEPTED]: 'Public key accepted',
+};
 
 /** Longest response accepted: 125 registers (Modbus limit). */
 const MAX_FRAME = 5 + 2 * 125;
@@ -125,14 +142,24 @@ export function responseLength(buf) {
   return -1;
 }
 
-/** @param {Uint8Array} f */
-function validResponse(f) {
-  if (isKex(f)) {
-    const s = kexSum(f.subarray(2, f.length - 2));
-    return f[f.length - 2] === s >> 8 && f[f.length - 1] === (s & 0xff);
-  }
-  return crcOk(f);
+/**
+ * A key exchange frame with the length of its length byte and a matching checksum (spec 4.3).
+ * @param {Uint8Array} f
+ */
+export function kexValid(f) {
+  if (!isKex(f) || f.length !== f[3] + 6) return false;
+  const s = kexSum(f.subarray(2, f.length - 2));
+  return f[f.length - 2] === s >> 8 && f[f.length - 1] === (s & 0xff);
 }
+
+/** @param {Uint8Array} f */
+const validResponse = (f) => (isKex(f) ? kexValid(f) : crcOk(f));
+
+/**
+ * A complete Modbus response with a valid CRC (the plaintext of a data phase envelope, spec 4.6).
+ * @param {Uint8Array} f
+ */
+export const modbusResponseValid = (f) => f.length >= 5 && f[0] === ADDRESS && responseLength(f) === f.length && crcOk(f);
 
 /**
  * Host side assembler: Modbus responses and the plaintext key exchange frames. Responses can be
@@ -271,7 +298,7 @@ const hex4 = (n) => `0x${n.toString(16).toUpperCase().padStart(4, '0')}`;
  * @returns {import('@ubms/transport').FrameDescription | null}
  */
 export function describe(f, dir) {
-  if (isKex(f)) return { name: f[2] === KEX.CHALLENGE ? 'Encryption challenge' : `Key exchange ${f[2]}` };
+  if (isKex(f)) return { name: KEX_NAMES[f[2]] ?? `Key exchange ${f[2]}` };
   if (f.length < 5 || f[0] !== ADDRESS) return null;
   const fn = f[1];
   if (fn & 0x80) return { name: `Exception ${f[2]} to 0x${(fn & 0x7f).toString(16).padStart(2, '0')}` };

@@ -360,8 +360,9 @@ driver this means: everything is computable offline.
 
 Three static values take part. They come from the BLUETTI Android app, are the same for every
 unit and agree in four independent implementations of the encrypted layer (section 0). ubms keeps
-them in `packages/bms-drivers/src/bluetti/keys.js`; the encrypted layer that would use them is not
-implemented yet (section 9). Their roles, and the SHA-256 of the bytes as kept there (the test
+them in `packages/bms-drivers/src/bluetti/keys.js`, and the driver uses them for the handshake
+(section 9); a key file of the desktop app may replace each of them
+([../key-files.md](../key-files.md)). Their roles, and the SHA-256 of the bytes as kept there (the test
 `packages/bms-drivers/test/bluetti-keys.test.js` checks them):
 
 | Value | Bytes | Role | SHA-256 |
@@ -928,9 +929,32 @@ boromisp's `test/protocol.test.js`.
   the BMS drivers of FF00. The probe sends only reads: register 110 x 6 (V2 type, swapped), then 10
   x 6 (V1 type). A known model must match the layout it was read from; an unknown text that looks
   like a BLUETTI type (`AC200MAX`, `AC200P`) is accepted for that layout (7.17).
-- **Encrypted units.** The encrypted layer (section 4) is not implemented. A unit that sends the
-  challenge `2A 2A 01` is accepted as variant `BLUETTI (encrypted)` and shows a warning that it
-  cannot be read yet; nothing is written to it.
+- **Encrypted units** (section 4, `packages/bms-drivers/src/bluetti/encryption.js`). An encrypting
+  unit ignores the probe's plain read and sends the challenge `2A 2A 01`, which ends the wait for
+  that read at once. The driver answers the challenge, checks the unit's signature with `PUBLIC_KEY_K2`,
+  sends its ephemeral key signed with `PRIVATE_KEY_L1`, and after type 6 reads the device type
+  and polls exactly as on a plaintext unit, every request and answer in a data phase envelope with
+  a fresh random seed. Writes use the same envelope (4.10). Each answer of the handshake may take
+  5 s. Variants: `BLUETTI V1, encrypted` and `BLUETTI V2, encrypted`.
+- **Encrypted unit that cannot be read.** When the signature does not verify, the unit refuses
+  our key or does not answer, the probe still accepts the unit as variant `BLUETTI (encrypted)`
+  and the poll shows the warning `bluetti.no_session`; nothing but the handshake is sent. A new
+  challenge from the unit (also in the middle of a session) starts the handshake again before the
+  next request. A session that opens on a unit without a known device type shows
+  `bluetti.unknown_type`.
+- **Writes are not split** (1.3): the profile has `chunkSize` 512, so the envelopes (22, 146
+  bytes) go out in one write with response; the browser makes long writes of them.
+- **Crypto in pure JavaScript** (`packages/bms-drivers/src/common/crypto.js` and `ecc.js`): MD5,
+  AES-128 and AES-256 CBC without padding, P-256 ECDH, ECDSA with SHA-256 and raw `r‖s` (RFC 6979
+  nonces for our signature). Drivers do not use WebCrypto (asynchronous, missing in insecure
+  contexts), so 4.8 does not apply. Random seeds and the ephemeral key come from
+  `crypto.getRandomValues` where the runtime has it (browsers, Node 19 and later).
+- **Tests.** No published transcript has known keys (6.8), so the tests check the steps against
+  the real challenge of 6.8, run the whole handshake against a unit built on Node's own crypto,
+  and drive the session against the simulator. The simulated unit signs with a test key of ubms
+  (the private key of `PUBLIC_KEY_K2` is not known); tests give the driver its public key as the
+  option `bluettiDeviceKey`. **UNVERIFIED** on hardware: the first real AC180, AC70 or Elite unit
+  will tell whether the whole envelopes in one write and the timing are right.
 - **V1 poll** (5.6): `36 x 8` (powers, SOC; confirmed on an AC200PL), `48 x 2` (output state),
   `70 x 5` (output mode, inverter voltage, frequency), `86 x 3` (DC input voltage and current),
   `3007 x 2` (switches; confirmed on an AC200PL). `48`, `70` and `86` are optional: a refused

@@ -16,7 +16,7 @@ the frames in `packages/bms-drivers/test/vectors/<family>.json` are the referenc
 | JBD BMS | [jbd.md](jbd.md) | DD A5 protocol, UP series Modbus style protocol | BLE, UART, RS485 |
 | Seplos BMS | [seplos.md](seplos.md) | version 2 ASCII and its Bluetooth binary form, version 3 Modbus RTU | BLE, RS485, RS232 |
 | KS BMS (KS48100, KS48200, KS48300) | [ks.md](ks.md) | 7B frames | BLE |
-| BLUETTI power stations | [bluetti.md](bluetti.md) | Modbus RTU, register layouts V1 (AC200PL and siblings) and V2 (AC180 and newer); the encrypted layer is recognised, not implemented | BLE |
+| BLUETTI power stations | [bluetti.md](bluetti.md) | Modbus RTU, register layouts V1 (AC200PL and siblings) and V2 (AC180 and newer); the encrypted layer (AES and signed P-256 ECDH handshake) is implemented, not tested on hardware | BLE |
 | Marstek Venus home batteries | [marstek.md](marstek.md) | `73 LEN 23 CMD payload XOR` frames without encryption: runtime info, BMS data, device info and a whitelist of commands | BLE |
 | Fossibot, AFERIY, Sydpower power stations | [fossibot.md](fossibot.md) | original ("V0") register map, Modbus-like frames with address 0x11 | BLE |
 | EcoFlow power stations | [ecoflow.md](ecoflow.md) | encrypted session (ECDH secp160r1, AES-128-CBC, login with the account user id); protobuf status of RIVER 3, DELTA 3, DELTA Pro 3, binary heartbeats of RIVER 2 and DELTA 2; the key table of the vendor app is built in | BLE |

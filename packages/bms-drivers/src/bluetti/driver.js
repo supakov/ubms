@@ -1,7 +1,10 @@
 import { BaseDriver, alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, sleep } from '@ubms/transport';
+import { FrameChannel, hex, sleep } from '@ubms/transport';
+import { keyMaterial } from '../common/key-files.js';
+import { BluettiCipher, createSessionAssembler } from './encryption.js';
+import { LOCAL_AES_KEY, PRIVATE_KEY_L1, PUBLIC_KEY_K2 } from './keys.js';
 import { CAPACITY_WH, NAME_PATTERN, NAME_PREFIXES, boolRegister, layoutOf, modelFromName, switchesOf } from './models.js';
-import { FN, createAssembler, decodeSerial, decodeText, decodeVersion, describe, encodeRead, encodeWrite, isChallenge, isException, registersOf, u16 } from './protocol.js';
+import { FN, KEX, decodeSerial, decodeText, decodeVersion, describe, encodeRead, encodeWrite, isChallenge, isException, isKex, registersOf, u16 } from './protocol.js';
 import { createBluettiSimulator } from './simulator.js';
 
 /**
@@ -11,8 +14,9 @@ import { createBluettiSimulator } from './simulator.js';
  * Both register layouts are covered: V1 (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500,
  * EP500P) and V2 (AC180, AC70, AC2A, EL30V2 and others). The probe reads the device type of V2 at
  * register 110 first, then of V1 at register 10 (spec 3.4). Units that wrap Modbus in the
- * encrypted layer (spec 4) are recognised by their challenge and reported, but not read: the
- * encrypted layer is not implemented.
+ * encrypted layer (spec 4) are recognised by their challenge: the driver runs the handshake
+ * (encryption.js) and then reads them through the same register plan. The encrypted path follows
+ * the sources of spec 4 and is not tested on hardware yet.
  *
  * Confirmed on a real AC200PL by the sources: registers 36 to 39 (powers), 43 (SOC), 70 (output
  * mode), 3007 and 3008 (AC and DC output switches). The other values come from drivers of the
@@ -49,13 +53,23 @@ import { createBluettiSimulator } from './simulator.js';
 
 export const BLUETTI_VENDOR = 'BLUETTI';
 
-/** Variants: the register layout, or the encrypted layer (spec 3). */
-export const VARIANT = Object.freeze({ V1: 'BLUETTI V1', V2: 'BLUETTI V2', ENCRYPTED: 'BLUETTI (encrypted)' });
+/**
+ * Variants: the register layout, plain or through the encrypted layer (spec 3); ENCRYPTED is a unit
+ * whose encrypted session did not open or that did not report a known device type.
+ */
+export const VARIANT = Object.freeze({
+  V1: 'BLUETTI V1',
+  V2: 'BLUETTI V2',
+  V1_ENCRYPTED: 'BLUETTI V1, encrypted',
+  V2_ENCRYPTED: 'BLUETTI V2, encrypted',
+  ENCRYPTED: 'BLUETTI (encrypted)',
+});
 
 const NO_ANSWER = msg('No answer from the power station. It may be out of range or connected to another app.');
 const REFUSED = msg('The power station refused the value');
 const NOT_APPLIED = msg('The power station did not take the new value');
-const ENCRYPTED = msg('This BLUETTI unit encrypts its Bluetooth data. ubms cannot read encrypted units yet.');
+const NO_SESSION = msg('The power station did not open the encrypted Bluetooth session. Reconnect to try again. If it keeps failing, its firmware may use keys that ubms does not know.');
+const UNKNOWN_TYPE = msg('The encrypted session is open, but the power station did not report a known model.');
 
 const AC_INPUT = msg('AC input');
 const DC_INPUT = msg('Solar / DC input');
@@ -77,6 +91,8 @@ const TIMEOUT_MS = 3000;
 const WRITE_SETTLE_MS = 1000;
 const READBACK_TRIES = 4;
 const READBACK_PAUSE_MS = 1500;
+/** Wait for each answer of the unit during the encrypted handshake (spec 4.5: 15 to 20 s in all). */
+const HANDSHAKE_STEP_MS = 5000;
 /** An optional read that fails this often in a row is dropped for the connection. */
 const OPTIONAL_FAILURES = 3;
 /** Input power above which voltage and current must agree with it to be shown (W). */
@@ -96,6 +112,13 @@ class ModbusException extends Error {
   constructor(code) {
     super(`Modbus exception ${code}`);
     this.code = code;
+  }
+}
+
+/** The unit sent an encryption challenge instead of an answer (spec 3.4, 4.5 step 1). */
+class ChallengeSeen extends Error {
+  constructor() {
+    super('BLUETTI: the unit sent an encryption challenge');
   }
 }
 
@@ -297,18 +320,34 @@ export class BluettiDriver extends BaseDriver {
    */
   constructor(definition, ctx) {
     super(definition, ctx);
+    this.options = ctx.options ?? {};
+    /** Envelopes and keys of the encrypted layer; stays in the plain phase on other units. */
+    this.cipher = new BluettiCipher();
     this.channel = new FrameChannel(ctx.link, {
-      createAssembler: (h) => createAssembler(h),
+      createAssembler: (h) => createSessionAssembler(this.cipher, h),
       describe: (f) => describe(f, 'rx'),
       log: ctx.log,
     }).start();
     /** Set when the unit sent the challenge of the encrypted layer (spec 3.4). */
     this.encrypted = false;
+    /** The last challenge frame, and how many came; a handshake uses the last one. */
+    /** @type {Uint8Array | null} */
+    this.challenge = null;
+    this.challenges = 0;
+    /** Value of `challenges` at the last handshake: a retry needs a new challenge. */
+    this.handshakeAt = -1;
     this.offFrame = this.channel.on('frame', (/** @type {Uint8Array} */ f) => {
-      if (isChallenge(f) && !this.encrypted) {
+      if (!isChallenge(f)) return;
+      if (!this.encrypted) {
         this.encrypted = true;
-        this.log?.warn('BLUETTI: the unit sent an encryption challenge; the encrypted layer is not supported', { source: this.definition.id });
+        this.log?.event('BLUETTI: the unit sent an encryption challenge (spec 4.5)');
       }
+      if (this.cipher.ready) {
+        this.log?.warn('BLUETTI: the unit started a new handshake, the encrypted session is closed', { source: this.definition.id });
+        this.cipher.reset();
+      }
+      this.challenge = f;
+      this.challenges++;
     });
     /** @type {1 | 2 | null} */
     this.layout = null;
@@ -346,17 +385,98 @@ export class BluettiDriver extends BaseDriver {
    * @returns {Promise<number[]>}
    */
   async #read(start, count, { timeout = TIMEOUT_MS, retries = 0 } = {}) {
-    const bytes = encodeRead(start, count);
-    const d = describe(bytes, 'tx');
-    const f = await this.channel.requestUnqueued(bytes, {
+    const f = await this.#request(encodeRead(start, count), {
       match: (r) => (r[1] === FN.READ && r[2] === 2 * count) || (isException(r) && (r[1] & 0x7f) === FN.READ),
       timeout,
       retries,
-      name: d?.name,
-      decode: d?.decode,
     });
     if (isException(f)) throw new ModbusException(f[2]);
     return registersOf(f);
+  }
+
+  /**
+   * Send a Modbus request, in an envelope once the encrypted session is open (spec 4.6), and wait
+   * for the answer. A challenge instead of an answer means the unit encrypts (probe) or started
+   * a new handshake: with a known layout the handshake runs again and the request is repeated
+   * once. Only call inside `this.channel.exclusive()`.
+   * @param {Uint8Array} bytes plaintext Modbus request
+   * @param {{ match: (f: Uint8Array) => boolean, timeout?: number, retries?: number }} opts
+   * @param {boolean} [again] the request may be repeated after a new handshake
+   * @returns {Promise<Uint8Array>} the plaintext answer
+   */
+  async #request(bytes, { match, timeout = TIMEOUT_MS, retries = 0 }, again = true) {
+    const d = describe(bytes, 'tx');
+    const sealed = this.cipher.ready;
+    const f = await this.channel.requestUnqueued(this.cipher.seal(bytes), {
+      match: (r) => isChallenge(r) || (!isKex(r) && match(r)),
+      timeout,
+      retries,
+      name: sealed ? `${d?.name ?? 'Request'} (encrypted)` : d?.name,
+      decode: sealed ? () => ({ plain: hex(bytes), ...d?.decode?.() }) : d?.decode,
+    });
+    if (!isChallenge(f)) return f;
+    if (!again || !this.layout || !this.encrypted) throw new ChallengeSeen();
+    await this.#handshake();
+    return this.#request(bytes, { match, timeout, retries }, false);
+  }
+
+  /**
+   * Key material of the handshake: connection options (tests), a key file of the desktop app
+   * (docs/key-files.md), else the copy built into the driver (spec 4.2).
+   * @returns {import('./encryption.js').BluettiKeys}
+   */
+  #keys() {
+    const o = this.options;
+    return {
+      localKey: o.bluettiLocalKey ?? keyMaterial('bluetti.localKey') ?? LOCAL_AES_KEY,
+      signingKey: o.bluettiSigningKey ?? keyMaterial('bluetti.signingKey') ?? PRIVATE_KEY_L1,
+      deviceKey: o.bluettiDeviceKey ?? keyMaterial('bluetti.deviceKey') ?? PUBLIC_KEY_K2,
+    };
+  }
+
+  /**
+   * The handshake of the encrypted layer with the last challenge (spec 4.5). Throws when a step
+   * fails; the cipher is then back in the plain phase. Only call inside `this.channel.exclusive()`.
+   */
+  async #handshake() {
+    const challenge = this.challenge;
+    if (!challenge) throw new Error('BLUETTI: no encryption challenge to answer');
+    this.handshakeAt = this.challenges;
+    this.cipher.keys = this.#keys();
+    try {
+      // Steps 2 to 4: the answer, then "accepted" (plaintext) and the unit's signed key.
+      const frames = await this.channel.requestManyUnqueued(this.cipher.answerChallenge(challenge), {
+        match: (f) => isKex(f) && (f[2] === KEX.CHALLENGE_ACCEPTED || f[2] === KEX.DEVICE_KEY),
+        until: (fs) => fs.some((f) => f[2] === KEX.DEVICE_KEY),
+        timeout: HANDSHAKE_STEP_MS,
+        partialOnTimeout: false,
+        name: 'Challenge response',
+      });
+      const accepted = frames.find((f) => f[2] === KEX.CHALLENGE_ACCEPTED);
+      if (accepted && !this.cipher.challengeAccepted(accepted)) throw new Error('BLUETTI: the unit refused the challenge response');
+      // Steps 5 and 6: our signed key, then "accepted" in an envelope.
+      const hostKey = this.cipher.acceptDeviceKey(/** @type {Uint8Array} */ (frames.find((f) => f[2] === KEX.DEVICE_KEY)));
+      const done = await this.channel.requestUnqueued(hostKey, {
+        match: (f) => isKex(f) && f[2] === KEX.KEY_ACCEPTED,
+        timeout: HANDSHAKE_STEP_MS,
+        name: 'Host public key',
+      });
+      this.cipher.finish(done);
+    } catch (err) {
+      this.cipher.reset();
+      throw err;
+    }
+    this.log?.event('BLUETTI: encrypted session open (spec 4.5)');
+  }
+
+  /**
+   * Opens the encrypted session again when it is closed and the unit sent a new challenge since the
+   * last handshake. Only call inside `this.channel.exclusive()`.
+   */
+  async #ensureSession() {
+    if (!this.encrypted || this.cipher.ready) return;
+    if (this.challenges === this.handshakeAt) throw new Error(NO_SESSION);
+    await this.#handshake();
   }
 
   /**
@@ -378,38 +498,17 @@ export class BluettiDriver extends BaseDriver {
 
   /**
    * Read only probe (spec 3.4): the device type of V2 (register 110, byte swapped), then of V1
-   * (register 10). A unit that sends the challenge of the encrypted layer is accepted as such.
+   * (register 10). A unit that sends the challenge of the encrypted layer gets the handshake
+   * first (no Modbus write, spec 4.5) and the same reads in envelopes; when the handshake fails,
+   * it is still taken as an encrypted BLUETTI unit that cannot be read.
    * @param {{ timeout?: number }} [opts]
    */
   async probe({ timeout = 2500 } = {}) {
     const perTry = clamp(timeout / 2, 800, 2000);
     return this.channel.exclusive(async () => {
-      for (const [layout, start] of /** @type {const} */ ([
-        [2, 110],
-        [1, 10],
-      ])) {
-        if (this.encrypted) break;
-        /** @type {number[]} */
-        let regs;
-        try {
-          regs = await this.#read(start, 6, { timeout: perTry });
-        } catch (err) {
-          if (isTimeout(err) || err instanceof ModbusException) continue;
-          this.log?.warn(`BLUETTI probe: ${errorText(err)}`, { source: this.definition.id });
-          return null;
-        }
-        const text = decodeText(regs, { swapped: layout === 2 });
-        const model = modelFromType(text, layout);
-        if (!model) {
-          if (text) this.log?.event(`BLUETTI probe: device type "${text}" at ${start} does not fit layout V${layout}`);
-          continue;
-        }
-        this.#configure(layout, model);
-        const variant = layout === 1 ? VARIANT.V1 : VARIANT.V2;
-        this.setVariant(variant);
-        const info = this.publishInfo({ vendor: BLUETTI_VENDOR, model, protocol: variant });
-        this.log?.event(`BLUETTI ${model}, register layout V${layout}`);
-        return { variant, confidence: 0.95, info };
+      if (!this.encrypted) {
+        const found = await this.#detectLayout(perTry);
+        if (found) return found;
       }
       if (!this.encrypted) {
         // The challenge comes right after the notifications are enabled and is repeated (spec
@@ -420,22 +519,83 @@ export class BluettiDriver extends BaseDriver {
           return null;
         }
       }
-      this.setVariant(VARIANT.ENCRYPTED);
-      const info = this.publishInfo({ vendor: BLUETTI_VENDOR, model: 'BLUETTI', protocol: VARIANT.ENCRYPTED });
-      return { variant: VARIANT.ENCRYPTED, confidence: 0.6, info };
+      try {
+        await this.#handshake();
+      } catch (err) {
+        this.log?.warn(`BLUETTI: the encrypted handshake failed: ${errorText(err)}`, { source: this.definition.id });
+        return this.#encryptedUnit();
+      }
+      const found = await this.#detectLayout(perTry);
+      if (found) return found;
+      this.log?.warn('BLUETTI: the encrypted session is open, but no known device type was read', { source: this.definition.id });
+      return this.#encryptedUnit();
     });
   }
 
-  async poll() {
-    if (this.encrypted || !this.layout) {
-      this.publish({ alarms: [alarm('bluetti.encrypted', { severity: 'warning', label: ENCRYPTED, source: 'ubms: encryption challenge (2A 2A 01)' })] });
-      return;
+  /**
+   * Reads the device type of V2 (register 110, byte swapped), then of V1 (register 10), plain or
+   * through the encrypted session (spec 3.4). Only call inside `this.channel.exclusive()`.
+   * @param {number} perTry
+   * @returns {Promise<import('@ubms/bms-core/driver').ProbeResult | false | null>} the result,
+   *   false when no layout fits, null when the unit sent a challenge instead
+   */
+  async #detectLayout(perTry) {
+    for (const [layout, start] of /** @type {const} */ ([
+      [2, 110],
+      [1, 10],
+    ])) {
+      /** @type {number[]} */
+      let regs;
+      try {
+        regs = await this.#read(start, 6, { timeout: perTry });
+      } catch (err) {
+        if (err instanceof ChallengeSeen) return null;
+        if (isTimeout(err) || err instanceof ModbusException) continue;
+        this.log?.warn(`BLUETTI probe: ${errorText(err)}`, { source: this.definition.id });
+        return false;
+      }
+      const text = decodeText(regs, { swapped: layout === 2 });
+      const model = modelFromType(text, layout);
+      if (!model) {
+        if (text) this.log?.event(`BLUETTI probe: device type "${text}" at ${start} does not fit layout V${layout}`);
+        continue;
+      }
+      this.#configure(layout, model);
+      const encrypted = this.cipher.ready;
+      const variant = layout === 1 ? (encrypted ? VARIANT.V1_ENCRYPTED : VARIANT.V1) : encrypted ? VARIANT.V2_ENCRYPTED : VARIANT.V2;
+      this.setVariant(variant);
+      const info = this.publishInfo({ vendor: BLUETTI_VENDOR, model, protocol: variant });
+      this.log?.event(`BLUETTI ${model}, register layout V${layout}${encrypted ? ', encrypted' : ''}`);
+      return { variant, confidence: 0.95, info };
     }
+    return false;
+  }
+
+  /** Probe result of an encrypting unit that cannot be read (spec 4). */
+  #encryptedUnit() {
+    this.setVariant(VARIANT.ENCRYPTED);
+    const info = this.publishInfo({ vendor: BLUETTI_VENDOR, model: 'BLUETTI', protocol: VARIANT.ENCRYPTED });
+    return { variant: VARIANT.ENCRYPTED, confidence: 0.6, info };
+  }
+
+  async poll() {
     const snap = await this.channel.exclusive(async () => {
+      try {
+        await this.#ensureSession();
+      } catch (err) {
+        // Without a new challenge there was no new attempt: nothing new to log.
+        if (errorText(err) !== NO_SESSION) this.log?.warn(`BLUETTI: ${errorText(err)}`, { source: this.definition.id });
+        return { alarms: [alarm('bluetti.no_session', { severity: 'warning', label: NO_SESSION, source: 'ubms: encrypted handshake (spec 4.5)' })] };
+      }
+      if (!this.layout) {
+        return { alarms: [alarm('bluetti.unknown_type', { severity: 'warning', label: UNKNOWN_TYPE, source: 'ubms: device type (spec 3.4)' })] };
+      }
       /** @type {BluettiValues} */
       const v = {};
       for (const step of this.plan) {
         if (this.dropped.has(step.start)) continue;
+        // A failed new handshake (#request) leaves no session for the remaining reads.
+        if (this.encrypted && !this.cipher.ready) throw new Error(NO_SESSION);
         try {
           step.apply(await this.#read(step.start, step.count, { retries: step.optional ? 0 : 1 }), v);
           this.optionalFailures.delete(step.start);
@@ -463,6 +623,7 @@ export class BluettiDriver extends BaseDriver {
   async readInfo() {
     if (!this.layout) return this.lastInfo;
     const info = await this.channel.exclusive(async () => {
+      await this.#ensureSession();
       /** @type {DeviceInfo} */
       const out = { vendor: BLUETTI_VENDOR, model: this.model ?? 'BLUETTI', protocol: this.variant };
       /**
@@ -495,8 +656,9 @@ export class BluettiDriver extends BaseDriver {
   }
 
   async readSettings() {
-    if (!this.layout) throw new Error(ENCRYPTED);
+    if (!this.layout) throw new Error(this.encrypted && !this.cipher.ready ? NO_SESSION : UNKNOWN_TYPE);
     return this.channel.exclusive(async () => {
+      await this.#ensureSession();
       /** @type {Record<string, any>} */
       const out = {};
       for (const [id, sw] of /** @type {const} */ ([
@@ -532,16 +694,15 @@ export class BluettiDriver extends BaseDriver {
     const isOn = sw?.isOn ?? boolRegister;
     const raw = value ? 1 : 0;
     await this.channel.exclusive(async () => {
+      await this.#ensureSession();
       const bytes = encodeWrite(register, raw);
-      const d = describe(bytes, 'tx');
       /** @type {Uint8Array} */
       let echo;
       try {
-        echo = await this.channel.requestUnqueued(bytes, {
+        // Encrypted units take the same write in a data phase envelope (spec 4.10).
+        echo = await this.#request(bytes, {
           match: (r) => (r[1] === FN.WRITE && u16(r, 2) === register) || (isException(r) && (r[1] & 0x7f) === FN.WRITE),
           timeout: TIMEOUT_MS,
-          name: d?.name,
-          decode: d?.decode,
         });
       } catch (err) {
         if (isTimeout(err)) throw new Error(NO_ANSWER);
@@ -582,7 +743,10 @@ export class BluettiDriver extends BaseDriver {
 
 /**
  * GATT profile (spec 1.1): service FF00, notify FF01, write FF02. Writes with response when the
- * characteristic allows it (spec 1.2); plain requests are 8 bytes, so chunking never applies.
+ * characteristic allows it (spec 1.2). Writes are not split (512 bytes is the longest value of a
+ * GATT attribute): plain requests are 8 bytes, and the envelopes of the encrypted layer (22 to 146
+ * bytes) go out in one write, as in the Web Bluetooth implementation confirmed on hardware
+ * (spec 1.3); the browser turns them into long writes.
  * The layout is the one of the JBD and KS modules: detection tells them apart by the frames.
  */
 export const BLUETTI_BLE_PROFILE = Object.freeze({
@@ -592,7 +756,7 @@ export const BLUETTI_BLE_PROFILE = Object.freeze({
   notify: 0xff01,
   write: 0xff02,
   writeMode: /** @type {const} */ ('auto'),
-  chunkSize: 20,
+  chunkSize: 512,
 });
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
@@ -603,7 +767,7 @@ export const bluettiDefinition = {
   protocol: msg('BLUETTI Modbus (Bluetooth)'),
   deviceType: 'powerstation',
   description: msg(
-    'BLUETTI power stations (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 and the V2 models such as AC180P) over Bluetooth: input and output power, state of charge, AC and DC output switches. Units with encrypted Bluetooth (for example AC180, AC70, Elite) are recognised but not read yet.',
+    'BLUETTI power stations (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 and the V2 models such as AC180P) over Bluetooth: input and output power, state of charge, AC and DC output switches, also on units with encrypted Bluetooth (for example AC180, AC70, Elite).',
   ),
   experimental: true,
   links: {

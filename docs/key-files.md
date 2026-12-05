@@ -37,6 +37,9 @@ The drivers accept these files and check each one before use:
 | File | Size | Check | Replaces |
 | --- | --- | --- | --- |
 | `ecoflow-key-table.bin` | 65,280 bytes | size only, so that a changed table can be used | the session key table of `ecoflow-ble` ([protocols/ecoflow.md](protocols/ecoflow.md), section 3.3) |
+| `bluetti-local-aes-key.bin` | 16 bytes | size only | `LOCAL_AES_KEY` of `bluetti-ble` ([protocols/bluetti.md](protocols/bluetti.md), section 4.2) |
+| `bluetti-signing-key-l1.bin` | 32 bytes | size only | `PRIVATE_KEY_L1`, the P-256 scalar, big-endian |
+| `bluetti-device-key-k2.bin` | 64 bytes | size only | `PUBLIC_KEY_K2` as the raw point X‖Y; a 91-byte DER key is refused |
 
 File names are compared case-insensitively. A file of the wrong size, or of the wrong content where
 a digest is known, is refused with the reason; other files are listed as not used by any driver.
@@ -62,7 +65,7 @@ it); a test checks the source copy against the spec:
 | Material | Source | Test |
 | --- | --- | --- |
 | EcoFlow session key table | `packages/bms-drivers/src/ecoflow/key-table.js` | `test/ecoflow-key-table.test.js` |
-| BLUETTI encryption constants (the encrypted layer is not implemented yet) | `packages/bms-drivers/src/bluetti/keys.js` | `test/bluetti-keys.test.js` |
+| BLUETTI encryption constants | `packages/bms-drivers/src/bluetti/keys.js` | `test/bluetti-keys.test.js` |
 
 To let a key file replace new built-in material, add an entry to `KEY_FILES` (id, file name,
 label, size, and an MD5 only if the content must never change) and read it with `keyMaterial(id)`

@@ -45,6 +45,32 @@ test('key files: wrong size, wrong content and unknown names are reported, nothi
   assert.equal(keyMaterial('test.key'), null);
 });
 
+test('key files: the BLUETTI keys can be replaced, checked by size only (docs/key-files.md)', () => {
+  const expected = [
+    ['bluetti.localKey', 'bluetti-local-aes-key.bin', 16],
+    ['bluetti.signingKey', 'bluetti-signing-key-l1.bin', 32],
+    ['bluetti.deviceKey', 'bluetti-device-key-k2.bin', 64],
+  ];
+  for (const [id, file, size] of expected) {
+    const spec = KEY_FILES.find((s) => s.id === id);
+    assert.ok(spec, id);
+    assert.equal(spec.file, file);
+    assert.equal(spec.size, size);
+    assert.equal(spec.md5, undefined);
+  }
+  const report = installKeyFiles([
+    { file: 'bluetti-device-key-k2.bin', bytes: new Uint8Array(91) },
+    { file: 'bluetti-local-aes-key.bin', bytes: new Uint8Array(16).fill(7) },
+  ]);
+  try {
+    assert.deepEqual(report.rejected.map((r) => r.params), [{ size: 91, expected: 64 }], 'a DER key is not accepted');
+    assert.deepEqual(report.loaded.map((l) => l.id), ['bluetti.localKey']);
+    assert.deepEqual(keyMaterial('bluetti.localKey'), new Uint8Array(16).fill(7));
+  } finally {
+    setKeyMaterial('bluetti.localKey', null);
+  }
+});
+
 test('key files: a file that replaces the EcoFlow table is checked by size only (docs/key-files.md)', () => {
   const spec = KEY_FILES.find((s) => s.id === 'ecoflow.keyTable');
   assert.ok(spec);

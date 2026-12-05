@@ -18,7 +18,8 @@ import {
   timeEstimate,
 } from '../src/bluetti/index.js';
 import { createJbdSimulator } from '../src/jbd/index.js';
-import { drivers } from '../src/index.js';
+import { P256, publicKey } from '../src/common/ecc.js';
+import { drivers, installKeyFiles, setKeyMaterial } from '../src/index.js';
 
 /** @param {string} s */
 const bytes = (s) => fromHex(s.replace(/\s+/g, ''));
@@ -68,10 +69,12 @@ function fakeBleHandle(log, { name = 'AC200PL2425000061395', services = [0xff00,
 }
 
 /**
- * Session on a direct link to a simulator.
+ * Session on a direct link to a simulator. An encrypted simulator signs with a test key of its own,
+ * which the driver gets as `bluettiDeviceKey` unless `options` say otherwise.
  * @param {Parameters<typeof createBluettiSimulator>[1]} simOpts
+ * @param {Record<string, any>} [options] driver options
  */
-async function connected(simOpts = {}) {
+async function connected(simOpts = {}, options) {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(bluettiDrivers), log, pollIntervalMs: 200 });
   const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
@@ -80,7 +83,8 @@ async function connected(simOpts = {}) {
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'bluetti-ble' });
+  const driverOptions = options ?? (sim.devicePublicKey ? { bluettiDeviceKey: sim.devicePublicKey } : {});
+  await session.connect({ kind: 'link', link: host, selection: 'bluetti-ble', options: driverOptions });
   return {
     session,
     sim,
@@ -339,15 +343,107 @@ test('session: an AC180P (V2) is read through the V2 registers', async () => {
   }
 });
 
-test('session: a unit with the encrypted layer is recognised and reported, nothing is written', async () => {
+test('session: an encrypted AC180 (V2): handshake, poll, info and a switch write in envelopes', async () => {
+  const c = await connected({ encrypted: true, layout: 2, model: 'AC180' });
+  try {
+    const driver = /** @type {any} */ (c.session.driver);
+    assert.equal(driver.variant, VARIANT.V2_ENCRYPTED);
+    assert.equal(driver.model, 'AC180');
+    assert.equal(c.sim.phase, 'data');
+    assert.equal(driver.capabilities.settings, true);
+    await waitFor(() => c.snapshots.length >= 1);
+    const s = c.snapshots.at(-1);
+    assert.equal(s.soc, 72);
+    assert.equal(s.ports[1].power, c.sim.state.dcIn);
+    assert.deepEqual(s.switches, { acOutput: true, dcOutput: true });
+    assert.equal((await driver.readInfo()).serialNumber, '2345000012345');
+    await driver.writeSetting('switch.ac_output', false);
+    assert.equal(c.sim.state.acSwitch, 0);
+    // The simulator records the opened requests; on the wire they were envelopes.
+    assert.equal(hx(c.sim.received.find((f) => f[1] === 6)?.subarray(0, 6) ?? new Uint8Array()), '01 06 07 DB 00 00');
+    const tx = c.log.entries().filter((e) => e.kind === 'tx');
+    assert.deepEqual(
+      tx.slice(0, 2).map((e) => e.name),
+      ['Read 110 x 6', 'Challenge response'],
+      'one plain read, then the answer to the challenge',
+    );
+    const sealed = tx.filter((e) => String(e.name).endsWith(' (encrypted)'));
+    assert.ok(sealed.length > 5);
+    assert.ok(sealed.every((e) => e.bytes?.[0] === 0 && (e.bytes.length === 22 || e.bytes.length === 38)), 'data phase envelopes');
+    assert.ok(tx.some((e) => e.name === 'Host public key' && e.bytes?.length === 146));
+  } finally {
+    await c.close();
+  }
+});
+
+test('session: an encrypted AC200PL (V1) is read through the V1 registers', async () => {
   const c = await connected({ encrypted: true });
+  try {
+    const driver = /** @type {any} */ (c.session.driver);
+    assert.equal(driver.variant, VARIANT.V1_ENCRYPTED);
+    await waitFor(() => c.snapshots.length >= 1);
+    assert.equal(c.snapshots.at(-1).soc, 72);
+    assert.equal(c.snapshots.at(-1).ports[2].voltage, 230);
+  } finally {
+    await c.close();
+  }
+});
+
+test('session: a unit whose signature does not match the device key is reported, not read', async () => {
+  // Built-in K2: the simulator signs with its own test key, so the check fails (spec 4.5 step 4).
+  const c = await connected({ encrypted: true }, {});
   try {
     const driver = /** @type {any} */ (c.session.driver);
     assert.equal(driver.variant, VARIANT.ENCRYPTED);
     assert.equal(driver.capabilities.settings, false);
     await waitFor(() => c.snapshots.length >= 1);
-    assert.equal(c.snapshots.at(-1).alarms[0].id, 'bluetti.encrypted');
-    assert.equal(c.sim.received.some((f) => f[1] === 6), false);
+    assert.equal(c.snapshots.at(-1).alarms[0].id, 'bluetti.no_session');
+    assert.equal(c.sim.phase, 'temporary', 'our key was never sent');
+    assert.ok(c.sim.received.every((f) => f[0] === 0x2a), 'no Modbus request reached the unit');
+    assert.ok(c.log.entries().some((e) => e.kind === 'warn' && /does not match the device key/.test(String(e.text))));
+  } finally {
+    await c.close();
+  }
+});
+
+test('session: a unit that refuses our signed key ends the handshake', { timeout: 20000 }, async () => {
+  // The unit checks our signature with another key than the public key of L1.
+  const c = await connected({ encrypted: true, hostPublicKey: publicKey(P256, 12345n) });
+  try {
+    const driver = /** @type {any} */ (c.session.driver);
+    assert.equal(driver.variant, VARIANT.ENCRYPTED);
+    assert.equal(c.sim.rejectedKeys, 1);
+    assert.equal(driver.cipher.phase, 'plain');
+  } finally {
+    await c.close();
+  }
+});
+
+test('session: a key file of the desktop app replaces the built-in device key', async () => {
+  const device = createBluettiSimulator(createLinkPair().device, { encrypted: true, stepMs: 0 });
+  device.stop();
+  const report = installKeyFiles([{ file: 'bluetti-device-key-k2.bin', bytes: /** @type {Uint8Array} */ (device.devicePublicKey) }]);
+  assert.deepEqual(report.loaded.map((l) => l.id), ['bluetti.deviceKey']);
+  // The same test key as `device`: every simulator signs with it. No driver option is given.
+  const c = await connected({ encrypted: true, layout: 2 }, {});
+  try {
+    assert.equal(/** @type {any} */ (c.session.driver).variant, VARIANT.V2_ENCRYPTED);
+  } finally {
+    setKeyMaterial('bluetti.deviceKey', null);
+    await c.close();
+  }
+});
+
+test('session: a new challenge in the data phase opens the session again', { timeout: 20000 }, async () => {
+  const c = await connected({ encrypted: true, layout: 2 });
+  try {
+    await waitFor(() => c.snapshots.length >= 1);
+    c.sim.restartHandshake([0x01, 0x02, 0x03, 0x04]);
+    await waitFor(() => c.sim.phase === 'data');
+    const before = c.snapshots.length;
+    await waitFor(() => c.snapshots.length >= before + 2);
+    assert.equal(c.snapshots.at(-1).soc, 72);
+    assert.ok(c.log.entries().filter((e) => e.text === 'BLUETTI: encrypted session open (spec 4.5)').length >= 2);
   } finally {
     await c.close();
   }

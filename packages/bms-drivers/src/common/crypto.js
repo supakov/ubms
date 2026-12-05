@@ -1,8 +1,9 @@
 /**
- * Small pure JavaScript crypto helpers for protocols that wrap their frames in a cipher (Deye and
- * EcoFlow Bluetooth sessions). Drivers never use browser crypto (WebCrypto is asynchronous, missing in
- * insecure contexts and not part of the driver contract), so the few primitives a protocol needs
- * live here: SHA-256, MD5 and AES-128 (ECB block, CBC with or without PKCS#7 padding).
+ * Small pure JavaScript crypto helpers for protocols that wrap their frames in a cipher (Deye,
+ * EcoFlow and BLUETTI Bluetooth sessions). Drivers never use browser crypto (WebCrypto is
+ * asynchronous, missing in insecure contexts and not part of the driver contract), so the few
+ * primitives a protocol needs live here: SHA-256, HMAC-SHA-256, MD5 and AES with 128 or 256 bit
+ * keys (ECB block, CBC with or without PKCS#7 padding).
  *
  * These helpers serve protocol compatibility only. They make no claim of constant time execution
  * and must not protect secrets.
@@ -105,6 +106,40 @@ export function sha256Hex(data) {
   return s;
 }
 
+/**
+ * HMAC-SHA-256 (RFC 2104), for the deterministic ECDSA nonces of RFC 6979 (ecc.js).
+ * @param {ArrayLike<number>} key
+ * @param {ArrayLike<number>} data
+ * @returns {Uint8Array} 32 bytes
+ */
+export function hmacSha256(key, data) {
+  const k = new Uint8Array(64);
+  k.set(key.length > 64 ? sha256(key) : Uint8Array.from(key));
+  const inner = new Uint8Array(64 + data.length);
+  const outer = new Uint8Array(64 + 32);
+  for (let i = 0; i < 64; i++) {
+    inner[i] = k[i] ^ 0x36;
+    outer[i] = k[i] ^ 0x5c;
+  }
+  inner.set(Uint8Array.from(data), 64);
+  outer.set(sha256(inner), 64);
+  return sha256(outer);
+}
+
+/**
+ * Random bytes: `crypto.getRandomValues` where the runtime has it (browsers, Node 19 and later),
+ * otherwise Math.random. Protocol nonces and session keys only, see the note at the top.
+ * @param {number} n
+ * @returns {Uint8Array}
+ */
+export function randomBytes(n) {
+  const out = new Uint8Array(n);
+  const c = /** @type {any} */ (globalThis).crypto;
+  if (typeof c?.getRandomValues === 'function') return c.getRandomValues(out);
+  for (let i = 0; i < n; i++) out[i] = Math.floor(Math.random() * 256);
+  return out;
+}
+
 // ---------------------------------------------------------------------------------------------
 // MD5 (RFC 1321); EcoFlow derives keys, the IV and its login token with it
 // ---------------------------------------------------------------------------------------------
@@ -183,7 +218,7 @@ export function latin1(text) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// AES-128 (FIPS 197)
+// AES-128 and AES-256 (FIPS 197)
 // ---------------------------------------------------------------------------------------------
 
 const SBOX = new Uint8Array(256);
@@ -227,33 +262,49 @@ function gmul(a, b) {
 })();
 
 /**
- * Round keys of an AES-128 key (11 × 16 bytes).
- * @param {ArrayLike<number>} key 16 bytes
+ * Round keys of an AES key: 16, 24 or 32 bytes give 11, 13 or 15 round keys of 16 bytes.
+ * @param {ArrayLike<number>} key
  */
-export function aes128ExpandKey(key) {
-  if (key.length !== 16) throw new Error('AES-128 needs a 16 byte key');
-  const w = new Uint8Array(176);
-  for (let i = 0; i < 16; i++) w[i] = key[i] & 0xff;
+export function aesExpandKey(key) {
+  const nk = key.length / 4;
+  if (nk !== 4 && nk !== 6 && nk !== 8) throw new Error('AES needs a 16, 24 or 32 byte key');
+  const size = 16 * (nk + 7);
+  const w = new Uint8Array(size);
+  for (let i = 0; i < key.length; i++) w[i] = key[i] & 0xff;
   let rcon = 1;
-  for (let i = 16; i < 176; i += 4) {
+  for (let i = key.length; i < size; i += 4) {
     let t0 = w[i - 4];
     let t1 = w[i - 3];
     let t2 = w[i - 2];
     let t3 = w[i - 1];
-    if (i % 16 === 0) {
+    if (i % key.length === 0) {
       const r0 = t0;
       t0 = SBOX[t1] ^ rcon;
       t1 = SBOX[t2];
       t2 = SBOX[t3];
       t3 = SBOX[r0];
       rcon = xtime(rcon);
+    } else if (nk > 6 && i % key.length === 16) {
+      t0 = SBOX[t0];
+      t1 = SBOX[t1];
+      t2 = SBOX[t2];
+      t3 = SBOX[t3];
     }
-    w[i] = w[i - 16] ^ t0;
-    w[i + 1] = w[i - 15] ^ t1;
-    w[i + 2] = w[i - 14] ^ t2;
-    w[i + 3] = w[i - 13] ^ t3;
+    w[i] = w[i - key.length] ^ t0;
+    w[i + 1] = w[i - key.length + 1] ^ t1;
+    w[i + 2] = w[i - key.length + 2] ^ t2;
+    w[i + 3] = w[i - key.length + 3] ^ t3;
   }
   return w;
+}
+
+/**
+ * Round keys of an AES-128 key (11 × 16 bytes).
+ * @param {ArrayLike<number>} key 16 bytes
+ */
+export function aes128ExpandKey(key) {
+  if (key.length !== 16) throw new Error('AES-128 needs a 16 byte key');
+  return aesExpandKey(key);
 }
 
 /** @param {Uint8Array} s @param {Uint8Array} rk @param {number} round */
@@ -269,11 +320,12 @@ function addRoundKey(s, rk, round) {
  */
 function encryptState(s, rk) {
   const t = new Uint8Array(16);
+  const rounds = rk.length / 16 - 1;
   addRoundKey(s, rk, 0);
-  for (let round = 1; round <= 10; round++) {
+  for (let round = 1; round <= rounds; round++) {
     // SubBytes and ShiftRows: row r moves left by r columns.
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) t[c * 4 + r] = SBOX[s[((c + r) % 4) * 4 + r]];
-    if (round < 10) {
+    if (round < rounds) {
       for (let c = 0; c < 4; c++) {
         const a0 = t[c * 4];
         const a1 = t[c * 4 + 1];
@@ -298,8 +350,8 @@ function encryptState(s, rk) {
  */
 function decryptState(s, rk) {
   const t = new Uint8Array(16);
-  addRoundKey(s, rk, 10);
-  for (let round = 9; round >= 0; round--) {
+  addRoundKey(s, rk, rk.length / 16 - 1);
+  for (let round = rk.length / 16 - 2; round >= 0; round--) {
     // InvShiftRows and InvSubBytes: row r moves right by r columns.
     for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) t[((c + r) % 4) * 4 + r] = INV_SBOX[s[c * 4 + r]];
     s.set(t);
@@ -369,18 +421,18 @@ export function pkcs7Unpad(data) {
 }
 
 /**
- * AES-128-CBC encryption.
- * @param {ArrayLike<number>} key 16 bytes
+ * AES-CBC encryption with a 16, 24 or 32 byte key.
+ * @param {ArrayLike<number>} key
  * @param {ArrayLike<number>} iv 16 bytes
  * @param {ArrayLike<number>} data
  * @param {{ padding?: boolean }} [opts] padding true (default) adds PKCS#7; false needs a multiple
  *   of 16 bytes
  */
-export function aes128CbcEncrypt(key, iv, data, { padding = true } = {}) {
+export function aesCbcEncrypt(key, iv, data, { padding = true } = {}) {
   if (iv.length !== 16) throw new Error('AES-CBC needs a 16 byte IV');
   const input = padding ? pkcs7Pad(data) : Uint8Array.from(data);
   if (input.length % 16) throw new Error('AES-CBC without padding needs whole blocks');
-  const rk = aes128ExpandKey(key);
+  const rk = aesExpandKey(key);
   const out = new Uint8Array(input.length);
   let prev = Uint8Array.from(iv);
   for (let off = 0; off < input.length; off += 16) {
@@ -394,7 +446,7 @@ export function aes128CbcEncrypt(key, iv, data, { padding = true } = {}) {
 }
 
 /**
- * AES-128-CBC decryption.
+ * AES-CBC decryption with a 16, 24 or 32 byte key.
  * @param {ArrayLike<number>} key
  * @param {ArrayLike<number>} iv
  * @param {ArrayLike<number>} data a multiple of 16 bytes
@@ -402,10 +454,10 @@ export function aes128CbcEncrypt(key, iv, data, { padding = true } = {}) {
  *   when it is invalid
  * @returns {Uint8Array | null}
  */
-export function aes128CbcDecrypt(key, iv, data, { padding = true } = {}) {
+export function aesCbcDecrypt(key, iv, data, { padding = true } = {}) {
   if (iv.length !== 16) throw new Error('AES-CBC needs a 16 byte IV');
   if (!data.length || data.length % 16) return null;
-  const rk = aes128ExpandKey(key);
+  const rk = aesExpandKey(key);
   const out = new Uint8Array(data.length);
   let prev = Uint8Array.from(iv);
   for (let off = 0; off < data.length; off += 16) {
@@ -417,4 +469,29 @@ export function aes128CbcDecrypt(key, iv, data, { padding = true } = {}) {
     prev = block;
   }
   return padding ? pkcs7Unpad(out) : out;
+}
+
+/**
+ * AES-128-CBC encryption (a 16 byte key is required).
+ * @param {ArrayLike<number>} key 16 bytes
+ * @param {ArrayLike<number>} iv 16 bytes
+ * @param {ArrayLike<number>} data
+ * @param {{ padding?: boolean }} [opts] see aesCbcEncrypt
+ */
+export function aes128CbcEncrypt(key, iv, data, opts) {
+  if (key.length !== 16) throw new Error('AES-128 needs a 16 byte key');
+  return aesCbcEncrypt(key, iv, data, opts);
+}
+
+/**
+ * AES-128-CBC decryption (a 16 byte key is required).
+ * @param {ArrayLike<number>} key 16 bytes
+ * @param {ArrayLike<number>} iv 16 bytes
+ * @param {ArrayLike<number>} data
+ * @param {{ padding?: boolean }} [opts] see aesCbcDecrypt
+ * @returns {Uint8Array | null}
+ */
+export function aes128CbcDecrypt(key, iv, data, opts) {
+  if (key.length !== 16) throw new Error('AES-128 needs a 16 byte key');
+  return aesCbcDecrypt(key, iv, data, opts);
 }

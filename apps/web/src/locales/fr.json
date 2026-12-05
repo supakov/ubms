@@ -1676,7 +1676,7 @@
   "AC standby time": "Délai de veille AC",
   "Automatic shutdown": "Arrêt automatique",
   "Battery voltage": "Tension de la batterie",
-  "BLUETTI power stations (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 and the V2 models such as AC180P) over Bluetooth: input and output power, state of charge, AC and DC output switches. Units with encrypted Bluetooth (for example AC180, AC70, Elite) are recognised but not read yet.": "Stations électriques BLUETTI (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 et les modèles V2 comme l'AC180P) en Bluetooth : puissance d'entrée et de sortie, état de charge, interrupteurs des sorties AC et DC. Les modèles au Bluetooth chiffré (par exemple AC180, AC70, Elite) sont reconnus mais pas encore lus.",
+  "BLUETTI power stations (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 and the V2 models such as AC180P) over Bluetooth: input and output power, state of charge, AC and DC output switches, also on units with encrypted Bluetooth (for example AC180, AC70, Elite).": "Stations électriques BLUETTI (AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 et les modèles V2 comme l'AC180P) en Bluetooth : puissance d'entrée et de sortie, état de charge, interrupteurs des sorties AC et DC, y compris sur les modèles au Bluetooth chiffré (par exemple AC180, AC70, Elite).",
   "BMS firmware": "Firmware du BMS",
   "Bypass C": "Bypass C",
   "Bypass D": "Bypass D",
@@ -1720,7 +1720,8 @@
   "The power station refused the value": "La station électrique a refusé la valeur",
   "The power station reports an error code": "La station électrique signale un code d'erreur",
   "The power station sent implausible data": "La station électrique a envoyé des données incohérentes",
-  "This BLUETTI unit encrypts its Bluetooth data. ubms cannot read encrypted units yet.": "Cet appareil BLUETTI chiffre ses données Bluetooth. ubms ne sait pas encore lire les appareils chiffrés.",
+  "The power station did not open the encrypted Bluetooth session. Reconnect to try again. If it keeps failing, its firmware may use keys that ubms does not know.": "La station électrique n'a pas ouvert la session Bluetooth chiffrée. Reconnectez-vous pour réessayer. Si l'échec persiste, son micrologiciel utilise peut-être des clés que ubms ne connaît pas.",
+  "The encrypted session is open, but the power station did not report a known model.": "La session chiffrée est ouverte, mais la station électrique n'a pas indiqué de modèle connu.",
   "USB output": "Sortie USB",
   "BLUETTI Modbus (Bluetooth)": "BLUETTI Modbus (Bluetooth)",
   "SOS": "SOS",
@@ -1805,6 +1806,9 @@
   "Key file list": "Liste des fichiers de clés",
   "Not used by any driver: {files}": "Utilisé par aucun pilote : {files}",
   "EcoFlow session key table": "Table de clés de session EcoFlow",
+  "BLUETTI local AES key": "Clé AES locale BLUETTI",
+  "BLUETTI app signing key (L1)": "Clé de signature de l'application BLUETTI (L1)",
+  "BLUETTI device key (K2)": "Clé d'appareil BLUETTI (K2)",
   "The file has {size} bytes instead of {expected}.": "Le fichier fait {size} octets au lieu de {expected}.",
   "The content of the file is not the expected one.": "Le contenu du fichier n'est pas celui attendu."
 }

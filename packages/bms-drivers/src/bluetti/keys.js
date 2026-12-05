@@ -1,8 +1,9 @@
 /**
  * Static values of the encrypted BLUETTI layer (docs/protocols/bluetti.md, spec 4.2): they come
- * from the BLUETTI Android app and are the same for every unit. The encrypted layer itself is not
- * implemented yet (spec 9); these values are kept for it. The test checks them against the
- * SHA-256 digests recorded in the spec (test/bluetti-keys.test.js). Treat the arrays as read only.
+ * from the BLUETTI Android app and are the same for every unit. encryption.js uses them for the
+ * handshake (spec 4.5); key files of the desktop app may replace them (docs/key-files.md). The
+ * test checks them against the SHA-256 digests recorded in the spec (test/bluetti-keys.test.js).
+ * Treat the arrays as read only.
  */
 
 /** 16 bytes, XORed with the MD5 of the challenge to make the temporary AES-128 key (spec 4.4). */

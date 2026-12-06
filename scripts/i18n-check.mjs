@@ -32,7 +32,6 @@ const strict = args.includes('--strict');
 const root = args.includes('--root')
   ? path.resolve(args[args.indexOf('--root') + 1])
   : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LANGS = ['uk', 'ru', 'de', 'fr'];
 const DOMAINS = {
   kit: { sources: ['packages/ui/src'], locales: 'packages/ui/locales' },
   app: {
@@ -40,6 +39,17 @@ const DOMAINS = {
     locales: 'apps/web/src/locales',
   },
 };
+
+/**
+ * Languages to check: every catalog file of the app (`<code>.json`) except the English plural
+ * forms. scripts/test/languages.test.js checks that the app registers exactly these.
+ */
+const LANGS = existsSync(path.join(root, DOMAINS.app.locales))
+  ? readdirSync(path.join(root, DOMAINS.app.locales))
+      .map((f) => f.match(/^([a-z]{2,3})\.json$/)?.[1])
+      .filter((l) => l && l !== 'en')
+      .sort()
+  : [];
 
 /** @param {string} dir @returns {string[]} */
 function walk(dir) {

@@ -1,0 +1,11 @@
+{
+  "Cancel": "Anuluj",
+  "Close": "Zamknij",
+  "Confirm": "Potwierdź",
+  "IndexedDB is not available": "IndexedDB jest niedostępna",
+  "n/a": "b/d",
+  "navigation|Main": "Nawigacja główna",
+  "No data": "Brak danych",
+  "The history database is blocked by another tab": "Baza danych historii jest zablokowana przez inną kartę",
+  "Transaction aborted": "Transakcja przerwana"
+}

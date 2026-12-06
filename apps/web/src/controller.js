@@ -29,12 +29,20 @@ import {
 } from '@ubms/ui';
 import { HistoryRecorder } from './history/recorder.js';
 
+/** English first, then the other languages by their own names (Latin script before Cyrillic). */
 export const LANGUAGES = [
   { code: 'en', name: 'English' },
-  { code: 'uk', name: 'Українська' },
-  { code: 'ru', name: 'Русский' },
+  { code: 'cs', name: 'Čeština' },
   { code: 'de', name: 'Deutsch' },
+  { code: 'es', name: 'Español' },
   { code: 'fr', name: 'Français' },
+  { code: 'it', name: 'Italiano' },
+  { code: 'nl', name: 'Nederlands' },
+  { code: 'pl', name: 'Polski' },
+  { code: 'pt', name: 'Português' },
+  { code: 'tr', name: 'Türkçe' },
+  { code: 'ru', name: 'Русский' },
+  { code: 'uk', name: 'Українська' },
 ];
 
 /**

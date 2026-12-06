@@ -1,11 +1,11 @@
 name: Release
 
 # Publishes a GitHub release for a version tag (v0.1.x): ubms.html, the desktop installers and
-# the Android apk.
+# the Android apk. The release text is docs/releases/<version>.md (scripts/release.mjs notes).
 # While the major version is 0 the release is an alpha: marked as a pre-release on GitHub.
-# Releases and tags are made only on request: set the version (node scripts/set-version.mjs),
-# commit, then push the tag (docs/development.md, "Releases"). The workflow can also rebuild an
-# existing tag by hand.
+# Releases and tags are made only on request: write the release notes, set the version
+# (node scripts/set-version.mjs), commit, then push the tag (docs/development.md, "Versions and
+# releases"). The workflow can also rebuild an existing tag by hand.
 
 on:
   push:
@@ -48,6 +48,12 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Fails early when docs/releases/<version>.md is missing. Tags made before the release notes
+      # folder existed have no script and keep their generated text.
+      - name: Release notes
+        if: hashFiles('scripts/release.mjs') != ''
+        run: node scripts/release.mjs notes "${{ steps.version.outputs.version }}"
 
       - run: npm ci
 
@@ -100,13 +106,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release notes and scripts/release.mjs of the tagged code.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          path: src
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
       - uses: actions/download-artifact@v4
         with:
           pattern: ubms-*
           merge-multiple: true
           path: files
 
-      - name: Create the release (or replace its files when the tag is rebuilt)
+      - name: Create the release (or replace its files and text when the tag is rebuilt)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,9 +136,21 @@ jobs:
             flags+=(--prerelease)
             title="$title (alpha)"
           fi
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # A rebuild of an existing tag keeps the release text and replaces its files.
-            gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber
+          if [ -f src/scripts/release.mjs ]; then
+            # Every file the About block links to must be there; the text is docs/releases/<version>.md.
+            node src/scripts/release.mjs files "$VERSION" files
+            node src/scripts/release.mjs notes "$VERSION" > notes.md
+            notes=(--notes-file notes.md)
           else
-            gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" --generate-notes "${flags[@]}"
-          fi 
+            # Tags made before docs/releases existed.
+            notes=(--generate-notes)
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # A rebuild of an existing tag replaces the files, and the text when there are notes.
+            gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber
+            if [ -f notes.md ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" "${notes[@]}" "${flags[@]}"
+          fi

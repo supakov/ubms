@@ -1,0 +1,11 @@
+{
+  "Cancel": "Cancelar",
+  "Close": "Cerrar",
+  "Confirm": "Confirmar",
+  "IndexedDB is not available": "IndexedDB no está disponible",
+  "n/a": "n/d",
+  "navigation|Main": "Navegación principal",
+  "No data": "Sin datos",
+  "The history database is blocked by another tab": "Otra pestaña bloquea la base de datos del historial",
+  "Transaction aborted": "Transacción cancelada"
+}

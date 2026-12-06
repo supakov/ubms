@@ -10,7 +10,8 @@ UART and RS485 through USB adapters), shows live data and reads and writes the d
   parameters appear automatically.
 - Automatic device type detection, or an explicit choice of brand and protocol.
 - Protocol log down to single bytes, with decoded frames, filters and export.
-- Languages: English, Ukrainian, Russian, German, French.
+- Languages: English, Ukrainian, Russian, German, French, Polish, Spanish, Italian, Portuguese,
+  Dutch, Czech, Turkish.
 - Demo mode with simulated devices that speak the real protocols.
 
 Supported devices: **JK BMS** (Jikong), **ANT BMS**, **Daly BMS**, **JBD BMS** (and the brands built

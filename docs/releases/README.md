@@ -1,0 +1,30 @@
+# Release notes
+
+One file per version: `<version>.md`, for example `0.1.6.md`. The file is the text of the GitHub
+release: when the version tag is pushed, the Release workflow publishes it as the release
+description (`node scripts/release.mjs notes <version>`), and a rebuild of the tag from the Actions
+tab replaces the description with the file again. The About block of the app links to the release
+of its own version, next to direct links to the release files.
+
+Rules:
+
+- The first line is `# ubms <version>`. It is not published: GitHub shows the release title
+  ("ubms 0.1.6 (alpha)") above the text.
+- Write for users: what is new, what changed, what to watch out for. Name the devices and the
+  drivers. Internal refactoring belongs in the commit history, not here.
+- Use full `https://github.com/supakov/ubms/...` URLs for links. Relative links would be dead on
+  the release page, so `scripts/release.mjs` rejects them.
+- End with the link to the full changelog (`compare/v<previous>...v<version>`).
+- The file of the next version collects the changes while they land on `main`; it is complete
+  when the release is tagged. `npm test` fails when the file of the current version
+  (`package.json`) is missing, so a release cannot start without notes.
+
+| Version | Notes |
+| --- | --- |
+| 0.1.6 | [0.1.6.md](0.1.6.md) (next release) |
+| 0.1.5 | [0.1.5.md](0.1.5.md) |
+| 0.1.4 | [0.1.4.md](0.1.4.md) |
+| 0.1.3 | [0.1.3.md](0.1.3.md) |
+| 0.1.2 | [0.1.2.md](0.1.2.md) |
+| 0.1.1 | [0.1.1.md](0.1.1.md) |
+| 0.1.0 | [0.1.0.md](0.1.0.md) |

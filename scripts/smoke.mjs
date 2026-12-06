@@ -18,6 +18,15 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** Version of the build, for the release links in About. */
+const version = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+/** Languages with an app catalog (as scripts/i18n-check.mjs finds them), and their translations. */
+const localesDir = path.join(root, 'apps/web/src/locales');
+const catalogLanguages = readdirSync(localesDir)
+  .map((f) => f.match(/^([a-z]{2,3})\.json$/)?.[1])
+  .filter((l) => l && l !== 'en');
+/** @param {string} lang @param {string} key */
+const translation = (lang, key) => JSON.parse(readFileSync(path.join(localesDir, `${lang}.json`), 'utf8'))[key] ?? key;
 const args = process.argv.slice(2);
 const arg = (name, def) => {
   const i = args.indexOf(name);
@@ -525,8 +534,13 @@ const scenarios = [
       steps: [
         { eval: hasText('ubms'), shot: 'connect-phone' },
         // The browser has no plugins: no Plugins row in More, and the view says so.
-        { hash: '/more' },
+        { hash: '/more', shot: 'more-phone' },
         { eval: `!!${viewPart('view-more', 'ui-list-row')} && !${viewPart('view-more', 'ui-list-row[href="#/plugins"]')}` },
+        // About: the release notes of this version and, in the browser, direct links to its files.
+        { eval: `(${viewPart('view-more', 'a[href*="/releases/tag/v"]')}?.href ?? '').endsWith(${JSON.stringify(`/releases/tag/v${version}`)})` },
+        {
+          eval: `(() => { const d = ${viewPart('view-more', '.downloads')}; const a = [...(d?.querySelectorAll('a') ?? [])]; return a.length === 9 && a.every((x) => x.href.includes(${JSON.stringify(`/releases/download/v${version}/`)})) && a.some((x) => x.href.endsWith(${JSON.stringify(`_${version}_android.apk`)})); })()`,
+        },
         { hash: '/plugins' },
         { eval: hasText('Plugins are available in the desktop app only.') },
       ],
@@ -579,6 +593,25 @@ const scenarios = [
       steps: [
         { eval: `(window.ubms.setPref('lang', 'uk'), true)`, shot: 'i18n-uk-connect-phone' },
         { eval: fixture, hash: '/overview', shot: 'i18n-uk-overview-phone' },
+        { eval: `(window.ubms.setPref('lang', 'en'), true)` },
+      ],
+    },
+  ],
+  [
+    // Every catalog switches the interface: the bottom navigation shows its "More", and the
+    // overview with long labels is captured in the languages with the longest words.
+    'i18n-all-phone',
+    {
+      ...phone,
+      hash: '/connect',
+      steps: [
+        ...catalogLanguages.flatMap((lang) => [
+          { eval: `(window.ubms.setPref('lang', ${JSON.stringify(lang)}), true)`, wait: 150 },
+          { eval: `document.documentElement.lang === ${JSON.stringify(lang)} && ${hasText(translation(lang, 'More'))}` },
+        ]),
+        { eval: `(window.ubms.setPref('lang', 'pl'), true)`, hash: '/more', shot: 'i18n-pl-more-phone' },
+        { eval: `(window.ubms.setPref('lang', 'nl'), true)` },
+        { eval: fixture, hash: '/overview', shot: 'i18n-nl-overview-phone' },
         { eval: `(window.ubms.setPref('lang', 'en'), true)` },
       ],
     },
@@ -695,6 +728,8 @@ const scenarios = [
         { eval: `window.ubms.state.plugins.failures.map((f) => f.file).join() === 'huge.js,zz-broken.js' && window.ubms.state.plugins.dirs.join() === 'C:/ubms-mock/plugins'` },
         { eval: `window.ubms.log.entries().some((e) => e.source === 'plugins' && /Plugin example-bms\\.js loaded/.test(e.text ?? ''))` },
         { eval: `!!${viewPart('view-more', 'ui-list-row[href="#/plugins"]')}`, shot: 'tauri-more-phone' },
+        // The desktop app links to its release notes but not to the downloads.
+        { eval: `!!${viewPart('view-more', 'a[href*="/releases/tag/"]')} && !${viewPart('view-more', '.downloads')}` },
         { hash: '/plugins', wait: 900, shot: 'tauri-plugins-phone' },
         { eval: hasText('C:/ubms-mock/plugins') },
         { eval: hasText('Example BMS') },

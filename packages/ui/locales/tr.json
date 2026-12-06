@@ -1,0 +1,11 @@
+{
+  "Cancel": "İptal",
+  "Close": "Kapat",
+  "Confirm": "Onayla",
+  "IndexedDB is not available": "IndexedDB kullanılamıyor",
+  "n/a": "yok",
+  "navigation|Main": "Ana gezinti",
+  "No data": "Veri yok",
+  "The history database is blocked by another tab": "Geçmiş veritabanı başka bir sekme tarafından engelleniyor",
+  "Transaction aborted": "İşlem iptal edildi"
+}

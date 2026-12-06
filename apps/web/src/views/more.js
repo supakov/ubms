@@ -1,5 +1,6 @@
 import { html, css, nothing } from 'lit';
 import { UiElement, define, sharedStyles, StoreController, icon, t } from '@ubms/ui';
+import { releaseFileUrl, releaseGroups, releasePageUrl } from '../release.js';
 
 export class ViewMore extends UiElement {
   static properties = { ctrl: { attribute: false } };
@@ -44,6 +45,9 @@ export class ViewMore extends UiElement {
       }
       .build a {
         color: var(--ui-primary);
+      }
+      .downloads .group {
+        white-space: nowrap;
       }
       .danger-row {
         padding: 10px;
@@ -97,8 +101,10 @@ export class ViewMore extends UiElement {
         </div>
         ${__APP_REPOSITORY__
           ? html`<div class="build">
-              <span>${t('Source code and releases')}: <a href=${__APP_REPOSITORY__} target="_blank" rel="noopener">${__APP_REPOSITORY__.replace(/^https?:\/\//, '')}</a></span>
-            </div>`
+                <span>${t('Source code and releases')}: <a href=${__APP_REPOSITORY__} target="_blank" rel="noopener">${__APP_REPOSITORY__.replace(/^https?:\/\//, '')}</a></span>
+                <span><a href=${releasePageUrl(__APP_REPOSITORY__, __APP_VERSION__)} target="_blank" rel="noopener">${t('Release notes {version}', { version: __APP_VERSION__ })}</a></span>
+              </div>
+              ${env.tauri ? nothing : this.renderDownloads(__APP_REPOSITORY__, __APP_VERSION__)}`
           : nothing}
         <p>${t('Open source viewer and configurator for battery management systems. Works offline: the whole app is a single HTML file and talks to the device directly from the browser.')}</p>
         <p>${t('Supported devices: {list}.', { list: this.ctrl.registry.families().map((f) => f.vendor).join(', ') })}</p>
@@ -111,6 +117,26 @@ export class ViewMore extends UiElement {
         </p>
       </div>
     `;
+  }
+
+  /**
+   * Direct links to the files of the running version's GitHub release, grouped by platform. Shown
+   * in the browser builds (ubms.html and the online version), not in the desktop app.
+   * @param {string} repository
+   * @param {string} version
+   */
+  renderDownloads(repository, version) {
+    return html`<div class="build downloads">
+      <span>${t('Download {version}', { version })}:</span>
+      ${releaseGroups(version).map(
+        (g) => html`<span class="group"
+          >${g.platform}
+          ${g.files.map(
+            (f, i) => html`${i ? ', ' : ''}<a href=${releaseFileUrl(repository, version, f.file)} title=${f.file} rel="noopener">${t(f.label)}</a>`,
+          )}</span
+        >`,
+      )}
+    </div>`;
   }
 }
 define('view-more', ViewMore);

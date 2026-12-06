@@ -1,0 +1,11 @@
+{
+  "Cancel": "Zrušit",
+  "Close": "Zavřít",
+  "Confirm": "Potvrdit",
+  "IndexedDB is not available": "IndexedDB není k dispozici",
+  "n/a": "n/a",
+  "navigation|Main": "Hlavní navigace",
+  "No data": "Žádná data",
+  "The history database is blocked by another tab": "Databázi historie blokuje jiná karta",
+  "Transaction aborted": "Transakce přerušena"
+}

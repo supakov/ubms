@@ -79,17 +79,25 @@ The desktop app also loads drivers from plugins without a new build: one `.js` f
   `scripts/test/version.test.js` fails when they differ.
 - Every build shows its version, commit and date under More, About (the commit links to GitHub;
   a build from uncommitted changes shows the short hash with `-dirty`). Protocol log exports carry
-  the same data.
+  the same data. About also links to the GitHub release of that version (its notes) and, in the
+  browser builds, straight to its files (exe, msi, portable exe, dmg, deb, rpm, AppImage, apk,
+  ubms.html). The names come from `apps/web/src/release.js`.
+- Release notes: `docs/releases/<version>.md`, one file per version, see
+  [docs/releases/README.md](releases/README.md). The file of the next version collects the changes
+  while they land on `main`.
 - Releases and tags are made only on request. Steps:
-  1. `node scripts/set-version.mjs 0.1.N`, commit "Release 0.1.N", push to main and wait for green
-     CI and Desktop runs.
+  1. Complete `docs/releases/0.1.N.md`, run `node scripts/set-version.mjs 0.1.N`, commit
+     "Release 0.1.N", push to main and wait for green CI and Desktop runs. `npm test` fails when
+     the notes of the version in `package.json` are missing.
   2. `git tag v0.1.N && git push origin v0.1.N`.
-  3. The workflow "Release" checks that the tag matches the version, runs the tests and the smoke
-     test, builds `ubms.html` and the installers (Windows NSIS, MSI and portable exe; Linux deb, rpm
-     and AppImage; macOS universal dmg), the Android apk, and publishes the
-     GitHub release with generated notes. While the major version is 0 the release is marked as a
-     pre-release (alpha). The workflow can rebuild an existing tag from the Actions tab; for a
-     release that already exists it replaces the files and keeps the text.
+  3. The workflow "Release" checks that the tag matches the version and that the notes exist, runs
+     the tests and the smoke test, builds `ubms.html` and the installers (Windows NSIS, MSI and
+     portable exe; Linux deb, rpm and AppImage; macOS universal dmg) and the Android apk, checks
+     that every file linked from About was built (`node scripts/release.mjs files`), and publishes
+     the GitHub release with `docs/releases/0.1.N.md` as its text (without the title line). While
+     the major version is 0 the release is marked as a pre-release (alpha). The workflow can
+     rebuild an existing tag from the Actions tab; for a release that already exists it replaces
+     the files and the text. Tags from before `docs/releases` keep their generated text.
 - Without a release, the workflows "CI" (ubms.html) and "Desktop" (installers) keep the files of
   every push to main as artifacts for 90 days.
 - The web app is deployed from `main` by Vercel (project `ubms-html`, output `dist`) to

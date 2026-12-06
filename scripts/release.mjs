@@ -41,16 +41,25 @@ export function notesProblems(version, text) {
 }
 
 /**
- * The release text: the file without its title line and the blank lines after it.
+ * The release text: the file without its title line and the blank lines after it. Lines wrapped
+ * inside a paragraph or a list item are joined, because GitHub shows every line break of a
+ * release text as a break.
  * @param {string} text
  */
 export function releaseBody(text) {
-  return text
-    .replace(/\r\n/g, '\n')
-    .replace(/^# .*\n/, '')
-    .replace(/^\s*\n/, '')
-    .trimEnd()
-    .concat('\n');
+  const lines = text.replace(/\r\n/g, '\n').replace(/^# .*\n/, '').replace(/^\s*\n/, '').trimEnd().split('\n');
+  /** @type {string[]} */
+  const out = [];
+  let fence = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith('```')) fence = !fence;
+    const prev = out.at(-1) ?? '';
+    const block = !t || /^([-*+] |\d+\. |#|\||>|```)/.test(t);
+    if (!fence && !block && prev.trim() && !/^(#|\||```)/.test(prev.trim())) out[out.length - 1] = `${prev} ${t}`;
+    else out.push(line);
+  }
+  return `${out.join('\n')}\n`;
 }
 
 /**

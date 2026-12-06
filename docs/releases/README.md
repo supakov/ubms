@@ -8,6 +8,8 @@ of its own version, next to direct links to the release files.
 
 Rules:
 
+- Wrap lines as in the other docs: the script joins the lines of a paragraph or a list item,
+  because GitHub shows every line break of a release text.
 - The first line is `# ubms <version>`. It is not published: GitHub shows the release title
   ("ubms 0.1.6 (alpha)") above the text.
 - Write for users: what is new, what changed, what to watch out for. Name the devices and the

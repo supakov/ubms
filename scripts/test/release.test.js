@@ -29,6 +29,11 @@ test('every file in docs/releases is the notes of one version and can be publish
 
 test('the release text drops the title line and keeps the rest', () => {
   assert.equal(releaseBody('# ubms 9.9.9\r\n\r\n## New\r\n\r\n- One\r\n\r\n'), '## New\n\n- One\n');
+  // Wrapped lines are joined (GitHub shows every line break), lists and nested lists are kept.
+  assert.equal(
+    releaseBody('# ubms 9.9.9\n\nFirst line\nwraps here.\n\n- Item\n  continues.\n  - Nested\n    too.\n- Next\n\n```\ncode\nlines\n```\n'),
+    'First line wraps here.\n\n- Item continues.\n  - Nested too.\n- Next\n\n```\ncode\nlines\n```\n',
+  );
   assert.deepEqual(notesProblems('9.9.9', '# ubms 9.9.9\n\nSee [docs](../plugins.md).\n'), [
     'relative link "../plugins.md": use a full https://github.com/... URL',
   ]);

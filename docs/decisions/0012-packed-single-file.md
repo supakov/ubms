@@ -83,8 +83,10 @@ from `file://`, the app rendered (`<ubms-app>` got its content) at a median of 4
   `DecompressionStream` (Chrome and Edge 80, Firefox 113, Safari 16.4) is optional; without it
   (older WebKit, for example the webview of the desktop app on macOS 10.15 or with an old
   WebKitGTK) the built-in decoder unpacks the 2.25 MB script in about 0.2 s on a desktop CPU.
-- `DOMContentLoaded` and `load` fire before the app script runs. Nothing in the app waits for
-  them; code that runs before the app (the Tauri bridge, test scripts) must not either.
+- The app script no longer runs before `DOMContentLoaded`: with `DecompressionStream` it runs
+  after `DOMContentLoaded` and `load`, with the built-in decoder after `DOMContentLoaded` but
+  before `load` (headless Edge). Nothing in the app waits for these events; code that runs before
+  the app (the Tauri bridge, test scripts) must not either.
 - The hosted copy is transferred with brotli by the server. The packed data does not compress
   again, so the transfer grows from about 0.57 MB to about 0.67 MB (the service worker caches
   it). A host that should send less can deploy a `UBMS_UNPACKED=1` build (about 0.52 MB with

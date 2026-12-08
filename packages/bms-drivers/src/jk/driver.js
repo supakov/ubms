@@ -962,7 +962,8 @@ class JkUartDriver extends ChannelDriver {
    */
   async #readAll({ timeout = 2000, retries = 1 } = {}) {
     const bytes = uartReadAll();
-    const frame = await paced(this, UART_GAP_MS, () => this.channel.requestUnqueued(bytes, { match: isUartReadReply, timeout, retries, ...logNames(describe(bytes)) }));
+    const request = () => this.channel.requestUnqueued(bytes, { match: isUartReadReply, timeout, retries, ...logNames(describe(bytes)) });
+    const frame = await paced(this, UART_GAP_MS, request);
     this.status = parseUartFrame(frame);
     return this.status;
   }
@@ -1007,6 +1008,7 @@ class JkUartDriver extends ChannelDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
+    // Refused like a read only value: a field without a write of its own on this port.
     const w = this.writableField(id, (f) => f.meta?.write?.link !== 'uart').meta.write;
     const bytes = uartSwitchWrite(w.dataId, value ? 1 : 0);
     // The reply repeats the data id at byte 11 (spec 6.6); an adapter echo has source PC.
@@ -1016,7 +1018,8 @@ class JkUartDriver extends ChannelDriver {
         timeout: 1500,
         ...logNames(describe(bytes)),
       });
-    await this.channel.exclusive(() => writeAnswer(paced(this, UART_GAP_MS, request), this.log, 'JK UART: no answer to the write; the read-back shows whether it was applied'));
+    const noAnswer = 'JK UART: no answer to the write; the read-back shows whether it was applied';
+    await this.channel.exclusive(() => writeAnswer(paced(this, UART_GAP_MS, request), this.log, noAnswer));
   }
 }
 

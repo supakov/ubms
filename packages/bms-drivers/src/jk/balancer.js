@@ -388,7 +388,12 @@ class JkBalancerRs485Driver extends ChannelDriver {
   #command(command, value, { timeout = RS485_TIMEOUT_MS, retries = 0 } = {}) {
     return paced(this, RS485_GAP_MS, () => {
       const bytes = encodeBalancerRequest(this.address, command, value);
-      return this.channel.requestUnqueued(bytes, { match: (f) => f[2] === this.address && f[3] === command, timeout, retries, ...logNames(describeBalancer(bytes)) });
+      return this.channel.requestUnqueued(bytes, {
+        match: (f) => f[2] === this.address && f[3] === command,
+        timeout,
+        retries,
+        ...logNames(describeBalancer(bytes)),
+      });
     });
   }
 

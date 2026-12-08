@@ -763,6 +763,7 @@ class DeyeCanDriver extends ChannelDriver {
   dispose() {
     this.disposed = true;
     this.cancelListen?.();
+    // Before the adapter closes; the base class releases the listener again, which does nothing.
     this.offFrame?.();
     // The session may release a driver without stop() (a probe result dropped by Cancel): close
     // the adapter channel so it does not stay open on the battery bus.

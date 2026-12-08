@@ -1127,7 +1127,7 @@ export function createPbAssembler() {
 
 /**
  * FC 0x10 answer for a request (test devices): echo of address, function, register, quantity.
- * @param {Uint8Array} request
+ * @param {Uint8Array} request a complete request (at least 6 bytes)
  */
 export const modbusWriteAck = (request) => withModbusCrc(request.subarray(0, 6));
 

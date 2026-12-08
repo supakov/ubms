@@ -551,7 +551,7 @@ Reasons:
 - `daly` (classic) must come after the balancer on serial: balancers answer classic 0x90 and 0x94 on the UART ([MG], [AC97]) and the classic driver would take them and then stall on 0x93 ([BM239]).
 - Cost: a Daly D2 BMS pays one extra 62 register read (63–501 ms on BLE in [SNOOP]); a classic-only Daly device or an 0x81 pack pays up to two balancer timeouts (3 s on BLE, 2.4 s on serial) before `daly-modbus` starts.
 
-Alternative if that delay matters: register the balancer after `daly-modbus` and before `daly`, and make the `daly-modbus` probe return null for the status signature of 11.3 in automatic detection (`statusSignature` in `daly-balancer/protocol.js`, exported as `dalyBalancerStatusSignature`). This needs a change in the `daly-modbus` driver and is not required.
+Alternative if that delay matters: register the balancer after `daly-modbus` and before `daly`, and make the `daly-modbus` probe return null for the status signature of 11.3 in automatic detection (`statusSignature` in `daly-balancer/protocol.js`). This needs a change in the `daly-modbus` driver and is not required.
 
 The type selector names a family after the vendor of its first registered definition. The balancer definition therefore uses the vendor `Daly BMS` of the Daly BMS definitions (Daly sells its balancers on dalybms.com, [DPAGE]; the JK balancer does the same with `JK BMS`), so the recommended order does not change the label of the Daly family. The default demo is not affected while the JK family stays first. The tests check the recommended order with a registry built in the test (`dalybal.test.js`, "registry: the family combined with the existing drivers").
 

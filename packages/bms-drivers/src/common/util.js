@@ -13,7 +13,7 @@ import { sleep } from '@ubms/transport';
  * Convert a bit mask into alarm states using a table of bit definitions.
  * @param {number} mask
  * @param {AlarmBit[]} table
- * @param {string} sourcePrefix for example 'alarms' produces source 'alarms bit 3'
+ * @param {string} sourcePrefix put before the bit number: 'alarm bit' produces source 'alarm bit 3'
  * @returns {import('@ubms/bms-core/model').AlarmState[]}
  */
 export function alarmsFromBits(mask, table, sourcePrefix) {
@@ -120,7 +120,8 @@ export const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /**
  * Offset of degrees C in the 0.1 K temperature encoding of JBD (docs/protocols/jbd.md 0, 7.6,
- * 9.7) and Seplos ([V2PDF] table 9, [BLEPDF] table 5 of docs/protocols/seplos.md).
+ * 9.7), KS (docs/protocols/ks.md 3.3, 3.6) and Seplos ([V2PDF] table 9, [BLEPDF] table 5 of
+ * docs/protocols/seplos.md).
  */
 const KELVIN_OFFSET = 2731;
 

@@ -58,7 +58,6 @@ const L1_NOT_ABOVE_L2 = msg('Level 1 must not be above level 2');
 const L2_NOT_ABOVE_L1 = msg('Level 2 must not exceed level 1');
 const L1_NOT_BELOW_L2 = msg('Level 1 must not be below level 2');
 
-
 const CELL_V = { min: 1, max: 5 };
 const CELL_DIFF = { min: 0.001, max: 1.5 };
 const PACK_V = { min: 1, max: 250 };

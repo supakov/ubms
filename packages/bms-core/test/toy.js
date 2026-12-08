@@ -44,13 +44,13 @@ export class ToyDriver extends BaseDriver {
     return buildSchema([field('cell.ovp', { min: 3, max: 4 }), field('cell.ovpr', { min: 3, max: 4 })]);
   }
   async readSettings() {
-    const f = await this.channel.requestUnqueued(toyFrame(0x03), { match: (fr) => fr[1] === 0x83, timeout: 150 });
+    const f = await this.channel.requestUnqueued(toyFrame(0x03), { match: (fr) => fr[1] === 0x83, timeout: 300 });
     return { 'cell.ovp': u16le(f, 3) / 1000, 'cell.ovpr': u16le(f, 5) / 1000 };
   }
   async writeSetting(id, value) {
     const raw = Math.round(value * 1000);
     const reg = id === 'cell.ovp' ? 1 : 2;
-    await this.channel.requestUnqueued(toyFrame(0x04, [reg, raw & 0xff, raw >> 8]), { match: (fr) => fr[1] === 0x84, timeout: 150 });
+    await this.channel.requestUnqueued(toyFrame(0x04, [reg, raw & 0xff, raw >> 8]), { match: (fr) => fr[1] === 0x84, timeout: 300 });
   }
   dispose() {
     this.channel.stop();

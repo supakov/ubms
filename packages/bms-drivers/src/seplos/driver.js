@@ -512,7 +512,6 @@ class SeplosV2AsciiDriver extends ChannelDriver {
       await this.#request(ASCII_CMD.WRITE_PARAMS, next, { timeout: 2500, retries: 0 });
     });
   }
-
 }
 
 /**
@@ -736,7 +735,6 @@ class SeplosV2BleDriver extends ChannelDriver {
       }
     });
   }
-
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1247,7 +1245,6 @@ class SeplosV3Driver extends ChannelDriver {
       throw new Error(msg('Unknown action'));
     });
   }
-
 }
 
 // ---------------------------------------------------------------------------------------------

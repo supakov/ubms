@@ -66,7 +66,8 @@ export const CHART_RANGES = [
 
 /** Value of an <input type="datetime-local"> for epoch ms, in local time. @param {number} ms */
 export function toLocalInput(ms) {
-  return Number.isFinite(ms) && ms > 0 ? isoLocal(ms).slice(0, 16) : '';
+  // isoLocal() without its seconds and offset (":SS+HH:MM").
+  return Number.isFinite(ms) && ms > 0 ? isoLocal(ms).slice(0, -9) : '';
 }
 
 /** Epoch ms of an <input type="datetime-local"> value (local time); NaN when empty or invalid. @param {string} v */

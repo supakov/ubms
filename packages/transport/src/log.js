@@ -135,7 +135,9 @@ export class ProtocolLog extends Emitter {
       entries: this.list.map((e) => {
         /** @type {Record<string, any>} */
         const out = { t: Math.round(e.t * 1000) / 1000, kind: e.kind };
-        for (const k of /** @type {const} */ (['source', 'name', 'text'])) if (e[k]) out[k] = e[k];
+        if (e.source) out.source = e.source;
+        if (e.name) out.name = e.name;
+        if (e.text) out.text = e.text;
         if (e.bytes) out.hex = hex(e.bytes);
         if (includeDecoded) {
           const d = ProtocolLog.decoded(e);

@@ -87,10 +87,11 @@ from `file://`, the app rendered (`<ubms-app>` got its content) at a median of 4
   after `DOMContentLoaded` and `load`, with the built-in decoder after `DOMContentLoaded` but
   before `load` (headless Edge). Nothing in the app waits for these events; code that runs before
   the app (the Tauri bridge, test scripts) must not either.
-- The hosted copy is transferred with brotli by the server. The packed data does not compress
-  again, so the transfer grows from about 0.57 MB to about 0.67 MB (the service worker caches
-  it). A host that should send less can deploy a `UBMS_UNPACKED=1` build (about 0.52 MB with
-  brotli).
+- The packed data does not compress again, so a server sends about 0.67 MB whatever compression
+  it uses. Whether that is more or less than before depends on the server: the unpacked 0.1.6
+  page was about 0.57 MB with brotli at its best level, 0.69 MB with brotli at level 4 and
+  0.88 MB with gzip. The service worker caches the page. A host that compresses with brotli at
+  its best level and should send less can deploy a `UBMS_UNPACKED=1` build (about 0.52 MB).
 - The desktop installers barely change, because Tauri compresses the embedded files anyway.
 - A Content-Security-Policy would have to allow the inline start script and the inline module
   script it adds (`'unsafe-inline'`, or hashes of both). The desktop app (`csp: null`) and the

@@ -1,6 +1,9 @@
-import { BaseDriver, IDLE_CURRENT, alarm, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, sleep } from '@ubms/transport';
-import { alarmsFromBits } from '../common/util.js';
+import { IDLE_CURRENT, alarm, fieldMap, msg } from '@ubms/bms-core';
+import { FrameChannel } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile } from '../common/links.js';
+import { alarmsFromBits, clamp, confirmWrite, errorText, h2, isTimeout, orNoAnswer } from '../common/util.js';
 import {
   FET,
   FN,
@@ -53,18 +56,6 @@ const NOT_APPLIED = msg('The BMS did not take the new value');
 const BLOCKS_MISSING = msg('The BMS did not answer every settings block, so some values are missing. Read the settings again.');
 const COLD_CHARGE = msg('Charging below 0 °C: LiFePO4 cells must not be charged in the cold');
 
-/** Labels of the cell temperature probes (literal for the translation checker). */
-const TEMP_LABELS = [
-  msg('Temperature 1'),
-  msg('Temperature 2'),
-  msg('Temperature 3'),
-  msg('Temperature 4'),
-  msg('Temperature 5'),
-  msg('Temperature 6'),
-  msg('Temperature 7'),
-  msg('Temperature 8'),
-];
-
 /** Labels of the protection counters 0x08 (spec 3.10). */
 const COUNTER_LABELS = {
   shortCircuit: msg('Short circuit events'),
@@ -89,15 +80,6 @@ const WRITE_SETTLE_MS = 300;
 const READBACK_TRIES = 3;
 /** A lost cell or temperature read keeps the previous values for this many polls. */
 const KEEP_POLLS = 2;
-
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
 
 /**
  * Why a status frame is not usable, or null (spec 3.1, 6).
@@ -178,7 +160,7 @@ export function ksInfo(r) {
   return info;
 }
 
-export class KsDriver extends BaseDriver {
+export class KsDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -209,10 +191,6 @@ export class KsDriver extends BaseDriver {
     return { settings: true, writeSettings: this.writable, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   /**
    * One read and its answer (matched by the function byte). Only call inside
    * `this.channel.exclusive()`.
@@ -227,17 +205,10 @@ export class KsDriver extends BaseDriver {
 
   /** Read and check the status. Only call inside `this.channel.exclusive()`. */
   async #readStatus() {
-    /** @type {KsStatus} */
-    let st;
-    try {
-      st = parseStatus(await this.#read(this.statusFn, { retries: 1 }));
-    } catch (err) {
-      if (isTimeout(err)) throw new Error(NO_ANSWER);
-      throw err;
-    }
+    const st = parseStatus(await orNoAnswer(this.#read(this.statusFn, { retries: 1 }), NO_ANSWER));
     const problem = statusProblem(st);
     if (problem) {
-      this.log?.warn(`KS status ignored, implausible ${problem}`, { source: this.definition.id });
+      this.logWarn(`KS status ignored, implausible ${problem}`);
       throw new Error(IMPLAUSIBLE);
     }
     this.status = st;
@@ -259,7 +230,7 @@ export class KsDriver extends BaseDriver {
           st = parseStatus(await this.#read(fn, { timeout: perTry }));
         } catch (err) {
           if (isTimeout(err)) continue;
-          this.log?.warn(`KS probe: ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`KS probe: ${errorText(err)}`);
           return null;
         }
         const problem = statusProblem(st);
@@ -291,7 +262,7 @@ export class KsDriver extends BaseDriver {
       this.parts[key] = key === 'cells' ? parseCells(f) : parseTemps(f);
       this.parts[age] = 0;
     } catch (err) {
-      if (!isTimeout(err)) this.log?.warn(`KS ${key}: ${errorText(err)}`, { source: this.definition.id });
+      if (!isTimeout(err)) this.logWarn(`KS ${key}: ${errorText(err)}`);
       if (++this.parts[age] > KEEP_POLLS) this.parts[key] = null;
     }
     return this.parts[key];
@@ -319,7 +290,7 @@ export class KsDriver extends BaseDriver {
         try {
           return parse(await this.#read(fn, { timeout: INFO_TIMEOUT_MS }));
         } catch (err) {
-          if (!isTimeout(err)) this.log?.warn(`KS ${h2(fn)}: ${errorText(err)}`, { source: this.definition.id });
+          if (!isTimeout(err)) this.logWarn(`KS ${h2(fn)}: ${errorText(err)}`);
           return undefined;
         }
       };
@@ -350,7 +321,7 @@ export class KsDriver extends BaseDriver {
           if (!isTimeout(err)) throw err;
           delete this.blocks[fn];
           missing++;
-          this.log?.warn(`KS settings block ${h2(fn)} not answered`, { source: this.definition.id });
+          this.logWarn(`KS settings block ${h2(fn)} not answered`);
         }
       }
       if (missing) this.settingsNotice = BLOCKS_MISSING;
@@ -378,9 +349,7 @@ export class KsDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || typeof f.meta?.register !== 'number') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (field) => typeof field.meta?.register !== 'number');
     /** @type {number | undefined} */
     let raw;
     if (f.type === 'boolean') raw = typeof value === 'boolean' ? (value ? 1 : 0) : undefined;
@@ -391,47 +360,24 @@ export class KsDriver extends BaseDriver {
       const bytes = encodeWrite(f.meta.register, raw);
       const d = describe(bytes, 'tx');
       await this.link.write(bytes, { name: d?.name, decode: d?.decode });
-      /** @type {number | boolean | undefined} */
-      let now;
-      for (let i = 0; i < READBACK_TRIES; i++) {
-        await sleep(WRITE_SETTLE_MS);
-        try {
-          now = await this.#readBack(f);
-        } catch (err) {
-          if (!isTimeout(err) && /** @type {any} */ (err)?.message !== NO_ANSWER) throw err;
-          continue;
-        }
-        if (now === expected) return;
-      }
-      this.log?.warn(`KS: wrote ${raw} to register ${h2(f.meta.register)}, the read-back shows ${now}`, { source: this.definition.id });
+      const { ok, now } = await confirmWrite({
+        tries: READBACK_TRIES,
+        settleMs: WRITE_SETTLE_MS,
+        read: () => this.#readBack(f),
+        expected,
+        // #readStatus turns a timeout into NO_ANSWER.
+        retry: (err) => isTimeout(err) || /** @type {any} */ (err)?.message === NO_ANSWER,
+      });
+      if (ok) return;
+      this.logWarn(`KS: wrote ${raw} to register ${h2(f.meta.register)}, the read-back shows ${now}`);
       throw new Error(NOT_APPLIED);
     });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Definition
 // ---------------------------------------------------------------------------------------------
-
-/**
- * GATT profile of the KS Bluetooth module (spec 2.1, [SY]): service FF00, notify FF01, write FF02,
- * written without response as [SY] does. The same layout as the JBD modules: detection tells them
- * apart by the 7B frames (spec 6).
- */
-export const KS_BLE_PROFILE = Object.freeze({
-  id: 'ks-ff00',
-  label: 'FF00 (FF01/FF02)',
-  service: 0xff00,
-  notify: 0xff01,
-  write: 0xff02,
-  writeMode: /** @type {const} */ ('prefer-without-response'),
-  chunkSize: 20,
-});
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const ksDefinition = {
@@ -446,7 +392,10 @@ export const ksDefinition = {
   experimental: true,
   links: {
     ble: {
-      profiles: [KS_BLE_PROFILE],
+      // GATT profile of the KS Bluetooth module (spec 2.1, [SY]): service FF00, notify FF01, write
+      // FF02, written without response as [SY] does. The same layout as the JBD modules: detection
+      // tells them apart by the 7B frames (spec 6).
+      profiles: [gattProfile('ks-ff00', 'FF00 (FF01/FF02)', [0xff00, 0xff01, 0xff02], 'prefer-without-response')],
       // The modules advertise the pack serial number or a model code ([SY]: CER2410-018-030-023,
       // BL-250-100-100, 12V100A00460), so there is no name prefix to filter or rank by (spec 2.1).
       optionalServices: [0xff00],

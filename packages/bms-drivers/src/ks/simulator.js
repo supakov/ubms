@@ -1,5 +1,5 @@
 import { SimBattery } from '../common/sim-battery.js';
-import { every } from '../common/util.js';
+import { replier, serve } from '../common/sim.js';
 import { END, FET, FN, START, cToKelvin, createAssembler } from './protocol.js';
 
 /**
@@ -136,16 +136,7 @@ export function createKsSimulator(link, opts = {}) {
     return (register >= 0x20 && register <= 0x2b) || (register >= 0x30 && register <= 0x3b) || (register >= 0x40 && register <= 0x45);
   };
 
-  /** @param {Uint8Array} bytes */
-  const reply = (bytes) => {
-    const send = () => {
-      if (link.isOpen) link.write(bytes).catch(() => {});
-    };
-    if (answerDelayMs > 0) {
-      const t = setTimeout(send, answerDelayMs);
-      /** @type {any} */ (t).unref?.();
-    } else send();
-  };
+  const reply = replier(link, answerDelayMs);
 
   /** @param {Uint8Array} f */
   const handle = (f) => {
@@ -167,20 +158,8 @@ export function createKsSimulator(link, opts = {}) {
     reply(out);
   };
 
-  const assembler = createAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
+  const stop = serve(link, createAssembler({ onFrame: handle }), step, stepMs);
   step(0);
 
-  return {
-    battery: sim,
-    registers: regs,
-    state,
-    received,
-    step,
-    stop() {
-      stopTimer();
-      off();
-    },
-  };
+  return { battery: sim, registers: regs, state, received, step, stop };
 }

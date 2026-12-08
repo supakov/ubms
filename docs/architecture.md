@@ -143,6 +143,13 @@ A driver **instance** (subclass of `BaseDriver`) implements `probe()` (identify 
 device state, return the variant), `start()`, `poll()`, `readInfo()`, the settings methods, and
 reports `capabilities` (settings, writeSettings, streaming, recommended poll interval).
 
+The built in drivers live in `packages/bms-drivers/src/<family>/`; families never import each
+other. Their shared code is in `packages/bms-drivers/src/common/`: `ChannelDriver` (a
+`BaseDriver` that keeps its `FrameChannel` and settings schema, checks the field of a write and
+stops the channel on dispose), plain Modbus RTU framing, simulator plumbing, link profile
+builders, settings validators and small helpers (see the package README). `ChannelDriver` is
+internal: plugins extend `BaseDriver`, whose behaviour does not change.
+
 ## Device selection and auto-detection
 
 Selection in the UI is `auto`, a whole brand (`family:jk`) or one protocol (`jk-ble`). The

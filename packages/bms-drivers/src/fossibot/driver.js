@@ -1,5 +1,8 @@
-import { BaseDriver, alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, sleep } from '@ubms/transport';
+import { alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
+import { FrameChannel } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { gattProfile } from '../common/links.js';
+import { clamp, confirmWrite, errorText, isTimeout, orNoAnswer } from '../common/util.js';
 import { FLAG, FN, IN, REGISTER_COUNT, createAssembler, describe, encodeRead, encodeWrite, registersOf, u16 } from './protocol.js';
 import { createFossibotSimulator } from './simulator.js';
 
@@ -36,11 +39,6 @@ const MAX_MINUTES = 7 * 24 * 60;
 const TIMEOUT_MS = 3000;
 const WRITE_SETTLE_MS = 500;
 const READBACK_TRIES = 3;
-
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
  * Settings: holding registers with the values that may be written (spec 6, "Allowed writes").
@@ -190,7 +188,7 @@ export function fossibotSnapshot(r) {
   return snap;
 }
 
-export class FossibotDriver extends BaseDriver {
+export class FossibotDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -211,10 +209,6 @@ export class FossibotDriver extends BaseDriver {
   /** @returns {import('@ubms/bms-core/driver').DriverCapabilities} */
   get capabilities() {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
-  }
-
-  getSettingsSchema() {
-    return this.schema;
   }
 
   /**
@@ -245,7 +239,7 @@ export class FossibotDriver extends BaseDriver {
       try {
         r = await this.#read(FN.READ_INPUT, { timeout: clamp(timeout, 800, TIMEOUT_MS) });
       } catch (err) {
-        if (!isTimeout(err)) this.log?.warn(`Fossibot probe: ${err instanceof Error ? err.message : err}`, { source: this.definition.id });
+        if (!isTimeout(err)) this.logWarn(`Fossibot probe: ${errorText(err)}`);
         return null;
       }
       const problem = statusProblem(r);
@@ -262,14 +256,7 @@ export class FossibotDriver extends BaseDriver {
 
   async poll() {
     const snap = await this.channel.exclusive(async () => {
-      /** @type {number[]} */
-      let r;
-      try {
-        r = await this.#read(FN.READ_INPUT, { retries: 1 });
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+      const r = await orNoAnswer(this.#read(FN.READ_INPUT, { retries: 1 }), NO_ANSWER);
       if (statusProblem(r)) throw new Error(IMPLAUSIBLE);
       return fossibotSnapshot(r);
     });
@@ -300,12 +287,7 @@ export class FossibotDriver extends BaseDriver {
 
   async readSettings() {
     return this.channel.exclusive(async () => {
-      try {
-        this.holding = await this.#read(FN.READ_HOLDING, { retries: 1 });
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+      this.holding = await orNoAnswer(this.#read(FN.READ_HOLDING, { retries: 1 }), NO_ANSWER);
       /** @type {Record<string, any>} */
       const out = {};
       for (const f of this.fields.values()) {
@@ -323,9 +305,7 @@ export class FossibotDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly) throw new Error(msg('This value is read only'));
+    const f = this.writableField(id);
     const raw = writeRaw(f, value);
     if (raw === undefined) throw new Error(msg('Invalid value'));
     const register = /** @type {number} */ (f.meta.register);
@@ -334,53 +314,27 @@ export class FossibotDriver extends BaseDriver {
     await this.channel.exclusive(async () => {
       const bytes = encodeWrite(register, raw);
       const d = describe(bytes, 'tx');
-      try {
-        await this.channel.requestUnqueued(bytes, { match: (r) => r[1] === FN.WRITE && u16(r, 2) === register, timeout: TIMEOUT_MS, name: d?.name });
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
-      /** @type {number | undefined} */
-      let now;
-      for (let i = 0; i < READBACK_TRIES; i++) {
-        await sleep(WRITE_SETTLE_MS);
-        try {
+      const write = this.channel.requestUnqueued(bytes, { match: (r) => r[1] === FN.WRITE && u16(r, 2) === register, timeout: TIMEOUT_MS, name: d?.name });
+      await orNoAnswer(write, NO_ANSWER);
+      const { ok, now } = await confirmWrite({
+        tries: READBACK_TRIES,
+        settleMs: WRITE_SETTLE_MS,
+        read: async () => {
           this.holding = await this.#read(FN.READ_HOLDING);
-        } catch (err) {
-          if (!isTimeout(err)) throw err;
-          continue;
-        }
-        now = this.holding[register];
-        if (now === raw) return;
-      }
-      this.log?.warn(`Fossibot: wrote ${raw} to holding ${register}, the read-back shows ${now}`, { source: this.definition.id });
+          return this.holding[register];
+        },
+        expected: raw,
+      });
+      if (ok) return;
+      this.logWarn(`Fossibot: wrote ${raw} to holding ${register}, the read-back shows ${now}`);
       throw new Error(NOT_APPLIED);
     });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Definition
 // ---------------------------------------------------------------------------------------------
-
-/**
- * GATT profile (spec 2): service A002, write C304, notify C305, written without response. The
- * same service holds characteristic C301 with cloud secrets, which the driver never reads.
- */
-export const FOSSIBOT_BLE_PROFILE = Object.freeze({
-  id: 'fossibot-a002',
-  label: 'A002 (C305/C304)',
-  service: 0xa002,
-  notify: 0xc305,
-  write: 0xc304,
-  writeMode: /** @type {const} */ ('prefer-without-response'),
-  chunkSize: 20,
-});
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const fossibotDefinition = {
@@ -395,7 +349,9 @@ export const fossibotDefinition = {
   experimental: true,
   links: {
     ble: {
-      profiles: [FOSSIBOT_BLE_PROFILE],
+      // GATT profile (spec 2): service A002, write C304, notify C305, written without response.
+      // The same service holds characteristic C301 with cloud secrets, which the driver never reads.
+      profiles: [gattProfile('fossibot-a002', 'A002 (C305/C304)', [0xa002, 0xc305, 0xc304], 'prefer-without-response')],
       namePrefixes: ['FOSSIBOT', 'AFERIY', 'POWER'],
     },
   },

@@ -1,4 +1,4 @@
-import { every } from '../common/util.js';
+import { replier, serve } from '../common/sim.js';
 import { FLAG, FN, IN, REGISTER_COUNT, createRequestAssembler, encodeReadResponse, u16 } from './protocol.js';
 
 /**
@@ -130,16 +130,7 @@ export function createFossibotSimulator(link, opts = {}) {
     input[63] = 65535;
   };
 
-  /** @param {Uint8Array} bytes */
-  const reply = (bytes) => {
-    const send = async () => {
-      for (let i = 0; i < bytes.length && link.isOpen; i += 20) await link.write(bytes.subarray(i, i + 20)).catch(() => {});
-    };
-    if (answerDelayMs > 0) {
-      const t = setTimeout(send, answerDelayMs);
-      /** @type {any} */ (t).unref?.();
-    } else void send();
-  };
+  const reply = replier(link, answerDelayMs, { chunk: 20 });
 
   /** @param {Uint8Array} f */
   const handle = (f) => {
@@ -165,20 +156,8 @@ export function createFossibotSimulator(link, opts = {}) {
     }
   };
 
-  const assembler = createRequestAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => assembler.push(c));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
+  const stop = serve(link, createRequestAssembler({ onFrame: handle }), step, stepMs);
   step(0);
 
-  return {
-    state,
-    input,
-    holding,
-    received,
-    step,
-    stop() {
-      stopTimer();
-      off();
-    },
-  };
+  return { state, input, holding, received, step, stop };
 }

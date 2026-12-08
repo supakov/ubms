@@ -1,4 +1,5 @@
-import { FrameAssembler, crc16Modbus } from '@ubms/transport';
+import { FrameAssembler } from '@ubms/transport';
+import { encodeReadRequest, encodeWriteSingle, modbusCrcOk, withModbusCrc } from '../common/modbus.js';
 
 /**
  * Fossibot, AFERIY and other Sydpower power stations over Bluetooth LE, the original ("V0")
@@ -41,18 +42,8 @@ export const IN = Object.freeze({
 /** Output flags of input register 41, as two independent sources read them (spec 5, 10). */
 export const FLAG = Object.freeze({ USB: 0x0200, DC: 0x0400, AC: 0x0800, LIGHT: 0x1000 });
 
-/** @param {number[]} bytes */
-export function withCrc(bytes) {
-  const crc = crc16Modbus(bytes);
-  return Uint8Array.from([...bytes, crc >> 8, crc & 0xff]);
-}
-
-/** @param {Uint8Array} f */
-export function crcOk(f) {
-  if (f.length < 4) return false;
-  const crc = crc16Modbus(f, 0, f.length - 2);
-  return f[f.length - 2] === crc >> 8 && f[f.length - 1] === (crc & 0xff);
-}
+/** CRC check, high byte first (spec 3). @param {Uint8Array} f */
+export const crcOk = (f) => modbusCrcOk(f, 'be');
 
 /** @param {Uint8Array} f @param {number} o */
 export const u16 = (f, o) => ((f[o] << 8) | f[o + 1]) >>> 0;
@@ -63,14 +54,14 @@ export const u16 = (f, o) => ((f[o] << 8) | f[o + 1]) >>> 0;
  * @param {number} [start]
  * @param {number} [count]
  */
-export const encodeRead = (fn, start = 0, count = REGISTER_COUNT) => withCrc([ADDRESS, fn, start >> 8, start & 0xff, count >> 8, count & 0xff]);
+export const encodeRead = (fn, start = 0, count = REGISTER_COUNT) => encodeReadRequest(ADDRESS, fn, start, count, 'be');
 
 /**
  * Write one holding register (spec 7).
  * @param {number} register
  * @param {number} value
  */
-export const encodeWrite = (register, value) => withCrc([ADDRESS, FN.WRITE, register >> 8, register & 0xff, (value >> 8) & 0xff, value & 0xff]);
+export const encodeWrite = (register, value) => encodeWriteSingle(ADDRESS, register, value, 'be');
 
 /**
  * Read response (device side: simulator and tests).
@@ -81,7 +72,7 @@ export const encodeWrite = (register, value) => withCrc([ADDRESS, FN.WRITE, regi
 export function encodeReadResponse(fn, start, registers) {
   const bytes = [ADDRESS, fn, start >> 8, start & 0xff, registers.length >> 8, registers.length & 0xff];
   for (let i = 0; i < registers.length; i++) bytes.push((registers[i] >> 8) & 0xff, registers[i] & 0xff);
-  return withCrc(bytes);
+  return withModbusCrc(bytes, 'be');
 }
 
 /**

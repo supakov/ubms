@@ -1,4 +1,5 @@
 import { buildSchema, field, msg, relation, round } from '@ubms/bms-core';
+import { recoveryPair as pair } from '../common/validators.js';
 import { FET, FN, KELVIN_OFFSET } from './protocol.js';
 
 /**
@@ -31,10 +32,6 @@ const CYCLE_NOTE = msg('Charge counted as one cycle (meaning taken from the regi
 const CUTOFF_NOTE = msg('Cell voltage that the BMS treats as empty (meaning taken from the register name, unverified). Each write is checked by reading the value back.');
 const FULL_NOTE = msg('Cell voltage that the BMS treats as full (meaning taken from the register name, unverified). Each write is checked by reading the value back.');
 
-const PROT_ABOVE_REC = msg('Protection must be above its recovery value');
-const REC_BELOW_PROT = msg('Recovery must be below protection');
-const PROT_BELOW_REC = msg('Protection must be below its recovery value');
-const REC_ABOVE_PROT = msg('Recovery must be above protection');
 const PERCENT_ORDER = msg('The SOC voltages must fall from 80 % to 20 %');
 
 /** First register of each settings block (spec 3.4 to 3.7). */
@@ -42,9 +39,6 @@ export const BLOCK_START = Object.freeze({ [FN.BASIC]: 0x10, [FN.VOLTAGE]: 0x20,
 
 /** Registers kept in the status frame (spec 3.1, 4). */
 export const STATUS_REGISTERS = Object.freeze({ 0x1a: 'nominalAh', 0x1b: 'cycleAh', 0x1c: 'fullAh' });
-
-/** MOSFET switch registers and their FET status bits (spec 4). */
-export const SWITCH_REGISTERS = Object.freeze({ 0x1d: FET.CHARGE_MOS, 0x1e: FET.DISCHARGE_MOS });
 
 /** Whether the fields built next are writable (set by buildKsSchema). */
 let writable = false;
@@ -86,17 +80,6 @@ const degrees = (id, register, props = {}) => reg(id, register, 0.1, { unit: '°
 const amps = (id, register, props = {}) => reg(id, register, 0.01, { unit: 'A', decimals: 1, min: 1, max: 655, ...props });
 /** @param {string} id @param {number} register @param {Partial<SettingField>} [props] */
 const ah = (id, register, props = {}) => reg(id, register, 0.01, { unit: 'Ah', decimals: 1, min: 1, max: 655, ...props });
-
-/**
- * Limit and recovery validators of one protection pair.
- * @param {string} limit
- * @param {string} recovery
- * @param {'high'|'low'} kind
- */
-const pair = (limit, recovery, kind) =>
-  kind === 'high'
-    ? { limit: relation(limit, '>', recovery, PROT_ABOVE_REC), recovery: relation(recovery, '<', limit, REC_BELOW_PROT) }
-    : { limit: relation(limit, '<', recovery, PROT_BELOW_REC), recovery: relation(recovery, '>', limit, REC_ABOVE_PROT) };
 
 /**
  * @param {string} label

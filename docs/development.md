@@ -48,13 +48,21 @@ scripts/                  smoke test, i18n checker, repository checks
      frames into plain objects, `describe(frame)` for the log.
    - `settings.js`: the settings schema (use catalog ids from `@ubms/bms-core` where the meaning
      matches) and raw/engineering conversion.
-   - `driver.js`: a `BaseDriver` subclass (probe, start, poll, readInfo, readSettings,
+   - `driver.js`: a `ChannelDriver` subclass (probe, start, poll, readInfo, readSettings,
      writeSetting, runAction) and the definition (`id`, `family`, `vendor`, `protocol`,
-     `links.ble`, `links.serial`, `create`, `demo`).
-   - `simulator.js`: the device side of the protocol for demo mode and tests.
+     `links.ble`, `links.serial`, `create`, `demo`); `gattProfile()` and `serialProfile()` build
+     the link profiles.
+   - `simulator.js`: the device side of the protocol for demo mode and tests (`replier` and
+     `serve` do the link plumbing).
+
+   Never import another family: take shared code from `src/common/` (Modbus RTU framing,
+   `confirmWrite` for the read-back after a write, `orNoAnswer`, validators, labels; the package
+   README lists them) or add it there. Helpers that only some families need take options for
+   the differences (byte order, byte count, timeouts) instead of changing what a family sends.
 4. Register the definition in `packages/bms-drivers/src/index.js`.
 5. Tests in `packages/bms-drivers/test/<name>.test.js`: parse every vector, round trip through
-   the simulator, session level test over an in-memory link.
+   the simulator, session level test over an in-memory link (`linkSession`, `fakeBleHandle` and
+   `fakeSerialPort` in `test/helpers.js`).
 6. Mark every user facing string with `msg()`; run `npm run i18n:check` and add translations.
 
 The desktop app also loads drivers from plugins without a new build: one `.js` file in the

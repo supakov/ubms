@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, createLinkPair, FrameChannel, FrameAssembler, sum8, concat, u16le } from '@ubms/transport';
+import { ProtocolLog, createLinkPair } from '@ubms/transport';
 import {
-  BaseDriver,
   BmsSession,
   DriverRegistry,
   buildSchema,
@@ -17,6 +16,7 @@ import {
   relation,
   alarm,
 } from '../src/index.js';
+import { serialProfiles, toyDefinition, toyDevice } from './toy.js';
 
 test('cellStats and deriveSnapshot', () => {
   const s = cellStats([3.3, 3.31, 3.29, NaN]);
@@ -80,88 +80,12 @@ test('settings schema helpers', () => {
   assert.equal(alarm('short_circuit').severity, 'protection');
 });
 
-// ---- A toy protocol used to exercise the session: frame = 7E <cmd> <len> <payload> <sum8>
-const toyFrame = (cmd, payload = []) => {
-  const head = concat([0x7e, cmd, payload.length], payload);
-  return concat(head, [sum8(head)]);
-};
-
-function toyAssembler({ onFrame, onDiscard }) {
-  return new FrameAssembler({
-    sync: [[0x7e]],
-    length: (b) => (b.length < 3 ? 0 : b[2] + 4),
-    validate: (f) => sum8(f, 0, f.length - 1) === f.at(-1),
-    onFrame,
-    onDiscard,
-  });
-}
-
-class ToyDriver extends BaseDriver {
-  constructor(def, ctx) {
-    super(def, ctx);
-    this.channel = new FrameChannel(ctx.link, { createAssembler: toyAssembler, describe: (f) => ({ name: `toy ${f[1]}` }) }).start();
-  }
-  get capabilities() {
-    return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 50, minPollIntervalMs: 20 };
-  }
-  async probe({ timeout } = {}) {
-    try {
-      const f = await this.channel.request(toyFrame(0x01), { match: (fr) => fr[1] === 0x81, timeout: timeout ?? 300 });
-      return { variant: `v${f[3]}` };
-    } catch {
-      return null;
-    }
-  }
-  async poll() {
-    const f = await this.channel.requestUnqueued(toyFrame(0x02), { match: (fr) => fr[1] === 0x82, timeout: 300 });
-    this.publish({ voltage: u16le(f, 3) / 100, current: 1, cells: [3.3, 3.31] });
-  }
-  getSettingsSchema() {
-    return buildSchema([field('cell.ovp', { min: 3, max: 4, meta: { reg: 1 } })]);
-  }
-  async readSettings() {
-    const f = await this.channel.requestUnqueued(toyFrame(0x03), { match: (fr) => fr[1] === 0x83, timeout: 300 });
-    return { 'cell.ovp': u16le(f, 3) / 1000 };
-  }
-  async writeSetting(id, value) {
-    const raw = Math.round(value * 1000);
-    await this.channel.requestUnqueued(toyFrame(0x04, [raw & 0xff, raw >> 8]), { match: (fr) => fr[1] === 0x84, timeout: 300 });
-  }
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
-}
-
-const toyDefinition = {
-  id: 'toy',
-  family: 'toy',
-  vendor: 'Toy',
-  protocol: 'Toy protocol',
-  deviceType: 'bms',
-  links: { serial: { profiles: [{ id: 'toy-9600', baudRate: 9600 }] } },
-  create: (ctx) => new ToyDriver(toyDefinition, ctx),
-};
-
-function toyDevice(device) {
-  let ovp = 3650;
-  let voltage = 5234;
-  device.on('data', (bytes) => {
-    const cmd = bytes[1];
-    if (cmd === 0x01) device.write(toyFrame(0x81, [7]));
-    if (cmd === 0x02) device.write(toyFrame(0x82, [voltage & 0xff, voltage >> 8]));
-    if (cmd === 0x03) device.write(toyFrame(0x83, [ovp & 0xff, ovp >> 8]));
-    if (cmd === 0x04) {
-      ovp = bytes[3] | (bytes[4] << 8);
-      device.write(toyFrame(0x84));
-    }
-  });
-  return { setVoltage: (v) => (voltage = v) };
-}
+// ---- The toy protocol of toy.js exercises the session.
+const toy = toyDefinition({ id: 'toy', links: serialProfiles });
 
 test('BmsSession: direct link, polling, settings write with verification', async () => {
   const log = new ProtocolLog();
-  const registry = new DriverRegistry([toyDefinition]);
+  const registry = new DriverRegistry([toy]);
   const session = new BmsSession({ registry, log, pollIntervalMs: 30 });
   const { host, device } = createLinkPair({ log, deviceChunkSize: 3 });
   await device.open();
@@ -202,8 +126,8 @@ test('BmsSession: direct link, polling, settings write with verification', async
 
 test('BmsSession: serial detection tries profiles and reports failure', async () => {
   const log = new ProtocolLog();
-  const silent = { ...toyDefinition, id: 'silent', family: 'silent', create: (ctx) => new ToyDriver(silent, ctx) };
-  const registry = new DriverRegistry([silent, toyDefinition]);
+  const silent = toyDefinition({ id: 'silent', family: 'silent', links: serialProfiles });
+  const registry = new DriverRegistry([silent, toy]);
   const session = new BmsSession({ registry, log, pollIntervalMs: 30, probeTimeoutMs: 100 });
   let opened = 0;
   const port = {

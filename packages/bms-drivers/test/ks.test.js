@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep } from '@ubms/transport';
+import { ProtocolLog, fromHex, hex } from '@ubms/transport';
 import { BmsSession, DriverRegistry, validateAll } from '@ubms/bms-core';
 import {
   KS_VENDOR,
@@ -19,6 +19,7 @@ import {
 } from '../src/ks/index.js';
 import { createJbdSimulator, jbdDefinition } from '../src/jbd/index.js';
 import { drivers } from '../src/index.js';
+import { fakeBleHandle, linkSession, waitFor } from './helpers.js';
 
 /**
  * Captured frames from [SY] (github.com/syssi/esphome-ks-bms, docs/pdus and README): a KS48100 in
@@ -46,51 +47,13 @@ const CAP = {
 /** @param {keyof typeof CAP} k */
 const cap = (k) => fromHex(CAP[k].replace(/\s+/g, ''));
 
-/** @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 6000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
-
 /**
- * Fake Bluetooth device: every opened profile gets a fresh link pair with a device attached.
- * @param {ProtocolLog} log
- * @param {{ name?: string, services?: number[], attach: (device: any) => any }} o
+ * Session on a direct link to a KS simulator.
+ * @param {Parameters<typeof createKsSimulator>[1]} simOpts
+ * @param {import('../src/index.js').DriverDefinitionWithDemo[]} [list]
  */
-function fakeBleHandle(log, { name = 'BL-250-100-100', services = [0xff00, 0x1800], attach }) {
-  /** @type {any[]} */
-  const sims = [];
-  /** @type {string[]} */
-  const profiles = [];
-  return {
-    name,
-    connected: false,
-    sims,
-    profiles,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return services.map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ id: string, chunkSize?: number }} profile */
-    async openChannel(profile) {
-      profiles.push(profile.id);
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
+const connected = (simOpts = {}, list = ksDrivers) =>
+  linkSession({ drivers: list, selection: 'ks-ble', attach: (device) => createKsSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts }) });
 
 // ---------------------------------------------------------------------------------------------
 // Frames
@@ -333,22 +296,16 @@ test('settings: the KS48200 capture decodes to the KS specification values', () 
 // ---------------------------------------------------------------------------------------------
 
 test('session: the default driver reads the settings and writes nothing', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(ksDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createKsSimulator(device, { stepMs: 0, answerDelayMs: 5 });
-  await session.connect({ kind: 'link', link: host, selection: 'ks-ble' });
+  const { session, sim, close } = await connected();
   try {
     assert.deepEqual(session.driver?.capabilities, { settings: true, writeSettings: false, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 });
     const settings = await session.loadSettings();
     assert.equal(settings.values['cell.ovp'], 3.65);
     assert.equal(settings.values['ks.cell_full_voltage'], 3.55);
     await assert.rejects(() => /** @type {any} */ (session.driver).writeSetting('cell.ovp', 3.6), /read only/);
-    assert.equal(sim.received.some((f) => f[2] === 2), false, 'no write reached the device');
+    assert.equal(sim.received.some((/** @type {Uint8Array} */ f) => f[2] === 2), false, 'no write reached the device');
   } finally {
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
@@ -356,15 +313,7 @@ test('session: the default driver reads the settings and writes nothing', async 
 const writableKs = { ...ksDefinition, create: (/** @type {any} */ ctx) => new KsDriver(writableKs, ctx, { writable: true }) };
 
 test('session: with writes switched on (connect, poll, info, settings, verified writes, switches)', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([writableKs]), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createKsSimulator(device, { stepMs: 0, answerDelayMs: 5, ignoreWrites: [0x45] });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'ks-ble' });
+  const { session, sim, snapshots, close } = await connected({ ignoreWrites: [0x45] }, [writableKs]);
   try {
     assert.equal(session.definition?.id, 'ks-ble');
     assert.equal(session.variant, VARIANT.STATUS_01);
@@ -415,31 +364,21 @@ test('session: with writes switched on (connect, poll, info, settings, verified 
     await waitFor(() => snapshots.length > n + 1);
     assert.equal(snapshots.at(-1).switches.charge, false);
     // Only reads and the requested register writes reached the device.
-    assert.ok(sim.received.every((f) => f[0] === 0x7b && (f[2] === 0 || f[2] === 2)));
+    assert.ok(sim.received.every((/** @type {Uint8Array} */ f) => f[0] === 0x7b && (f[2] === 0 || f[2] === 2)));
   } finally {
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
 test('session: a "type 2" board answers the status at 0x61', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(ksDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createKsSimulator(device, { stepMs: 0, answerDelayMs: 5, type2: true });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'ks-ble' });
+  const { session, sim, snapshots, close } = await connected({ type2: true });
   try {
     assert.equal(session.variant, VARIANT.STATUS_61);
     await waitFor(() => snapshots.length >= 2);
     assert.ok(snapshots.at(-1).voltage > 50);
-    assert.ok(sim.received.filter((f) => f[1] === P.FN.STATUS_2).length >= 2);
+    assert.ok(sim.received.filter((/** @type {Uint8Array} */ f) => f[1] === P.FN.STATUS_2).length >= 2);
   } finally {
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
@@ -449,7 +388,7 @@ test('detection: the full registry finds a KS module on FF00 and still gives a J
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 500 });
-    const handle = fakeBleHandle(log, { attach: (device) => createKsSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
+    const handle = fakeBleHandle(log, { name: 'BL-250-100-100', attach: (device) => createKsSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'ks-ble');
@@ -476,21 +415,12 @@ test('demo: the simulator connects like the app demo', async () => {
   const demo = ksDefinition.demo;
   assert.ok(demo);
   assert.match(demo.name, /\(demo\)$/);
-  const log = new ProtocolLog();
-  const { host, device } = createLinkPair({ log, deviceChunkSize: demo.chunkSize ?? 0 });
-  await device.open();
-  const sim = demo.create(device);
-  const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 1000 });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'ks-ble' });
+  const { snapshots, close } = await linkSession({ drivers, selection: 'ks-ble', attach: demo.create, chunk: demo.chunkSize ?? 0, pollIntervalMs: 1000 });
   try {
     await waitFor(() => snapshots.length >= 1);
     assert.equal(snapshots[0].cells.length, 16);
   } finally {
-    await session.disconnect();
-    sim.stop?.();
+    await close();
   }
 });
 

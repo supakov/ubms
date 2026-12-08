@@ -1,7 +1,12 @@
-import { alarm } from '@ubms/bms-core';
+import { SEVERITY_ORDER, alarm } from '@ubms/bms-core';
+import { sleep } from '@ubms/transport';
 
 /**
+ * Small helpers shared by the driver families. Families never import each other; what two of
+ * them need lives here or in the other modules of `common/`.
+ *
  * @typedef {{ bit: number, id: string, severity?: 'info'|'warning'|'protection'|'fault', label?: string }} AlarmBit
+ * @typedef {import('@ubms/bms-core/model').AlarmState} AlarmState
  */
 
 /**
@@ -86,4 +91,147 @@ export function every(fn, ms) {
   const id = setInterval(fn, ms);
   /** @type {any} */ (id).unref?.();
   return () => clearInterval(id);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Numbers and texts
+// ---------------------------------------------------------------------------------------------
+
+/** @param {number} v @param {number} lo @param {number} hi */
+export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+/**
+ * The value when it is a finite number in lo..hi, else undefined.
+ * @param {number | undefined} v @param {number} lo @param {number} hi
+ */
+export const within = (v, lo, hi) => (v !== undefined && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
+
+/** One decimal; undefined stays undefined. @param {number | undefined} v */
+export const round1 = (v) => (v === undefined ? undefined : Math.round(v * 10) / 10);
+
+/** Avoid -0 in results. @param {number} v */
+export const z = (v) => (v === 0 ? 0 : v);
+
+/** A byte as `0xAB`. @param {number} v */
+export const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
+
+/** A word as `0xABCD`. @param {number} v */
+export const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
+
+/**
+ * Drop undefined properties (in place).
+ * @template {Record<string, any>} T
+ * @param {T} o
+ * @returns {T}
+ */
+export function compact(o) {
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o;
+}
+
+/**
+ * ASCII text of a NUL padded field. Stops at NUL or 0xFF (unconfigured), drops other control
+ * characters and trims.
+ * @param {ArrayLike<number>} bytes
+ * @param {number} [offset]
+ * @param {number} [length]
+ */
+export function asciiField(bytes, offset = 0, length = bytes.length - offset) {
+  let s = '';
+  for (let i = offset; i < offset + length && i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b === 0x00 || b === 0xff) break;
+    if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
+  }
+  return s.trim();
+}
+
+/**
+ * Keep one alarm per id, the most severe one (a protection bit and its pre-warning bit often
+ * fire together). Each id keeps the place of its first alarm.
+ * @param {AlarmState[]} alarms
+ * @returns {AlarmState[]}
+ */
+export function mostSevere(alarms) {
+  /** @type {Map<string, AlarmState>} */
+  const best = new Map();
+  const rank = (/** @type {AlarmState} */ a) => /** @type {Record<string, number>} */ (SEVERITY_ORDER)[a.severity ?? 'warning'] ?? 9;
+  for (const a of alarms) {
+    const prev = best.get(a.id);
+    if (!prev || rank(a) < rank(prev)) best.set(a.id, a);
+  }
+  return [...best.values()];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Links, errors and requests
+// ---------------------------------------------------------------------------------------------
+
+/** Whether the link is a serial port (Web Serial or the desktop app). @param {import('@ubms/transport').Link} link */
+export const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
+
+/** @param {unknown} err */
+export const errorText = (err) => (err instanceof Error ? err.message : String(err));
+
+/** Whether a request failed because the device did not answer in time. @param {unknown} err */
+export const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
+
+/**
+ * The error to throw for a failed request: a timeout becomes `new Error(text)` with the family's
+ * "no answer" text; any other error stays as it is.
+ * @param {unknown} err
+ * @param {string} text
+ */
+export const asNoAnswer = (err, text) => (isTimeout(err) ? new Error(text) : err);
+
+/**
+ * Await a request; a timeout is thrown as `new Error(text)` (see asNoAnswer).
+ * @template T
+ * @param {Promise<T>} request
+ * @param {string} text
+ * @returns {Promise<T>}
+ */
+export async function orNoAnswer(request, text) {
+  try {
+    return await request;
+  } catch (err) {
+    throw asNoAnswer(err, text);
+  }
+}
+
+/** Sleep until a point in time (no-op when it has passed). @param {number} at epoch ms */
+export const waitUntil = (at) => {
+  const ms = at - Date.now();
+  return ms > 0 ? sleep(ms) : Promise.resolve();
+};
+
+/**
+ * Read a written value back until it shows, for devices that confirm a write with nothing or
+ * with an echo they also send when they ignore the value. Sleeps `settleMs` before the first
+ * read and `pauseMs` before each further one. A read that fails with `retry(err)` true uses up a
+ * try; any other error is thrown.
+ * @template T
+ * @param {Object} o
+ * @param {number} o.tries
+ * @param {number} o.settleMs
+ * @param {number} [o.pauseMs] default settleMs
+ * @param {() => Promise<T>} o.read
+ * @param {T} o.expected compared with ===
+ * @param {(err: unknown) => boolean} [o.retry] default isTimeout
+ * @returns {Promise<{ ok: boolean, now: T | undefined }>} `now` is the last value read
+ */
+export async function confirmWrite({ tries, settleMs, pauseMs = settleMs, read, expected, retry = isTimeout }) {
+  /** @type {T | undefined} */
+  let now;
+  for (let i = 0; i < tries; i++) {
+    await sleep(i === 0 ? settleMs : pauseMs);
+    try {
+      now = await read();
+    } catch (err) {
+      if (!retry(err)) throw err;
+      continue;
+    }
+    if (now === expected) return { ok: true, now };
+  }
+  return { ok: false, now };
 }

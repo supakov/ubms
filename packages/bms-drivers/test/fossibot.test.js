@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep } from '@ubms/transport';
+import { ProtocolLog } from '@ubms/transport';
 import { BmsSession, DriverRegistry, fieldMap, portTotals } from '@ubms/bms-core';
 import {
   FOSSIBOT_VENDOR,
@@ -15,21 +15,7 @@ import {
   writeRaw,
 } from '../src/fossibot/index.js';
 import { drivers } from '../src/index.js';
-
-/** @param {string} s */
-const bytes = (s) => fromHex(s.replace(/\s+/g, ''));
-/** Hex with a space between bytes. @param {Uint8Array} b */
-const hx = (b) => (hex(b).match(/../g) ?? []).join(' ');
-
-/** @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 6000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
+import { bytes, fakeBleHandle, hx, linkSession, waitFor } from './helpers.js';
 
 /** Captures of a US unit (spec 9; Ylianst/ESP-FBot internals/README.md), CRC high byte first. */
 const CAPTURE_INPUT = `11 04 00 00 00 50 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -149,26 +135,8 @@ test('settings: decoding of the captured holding registers and the write whiteli
  * Session on a direct link to a simulator.
  * @param {Parameters<typeof createFossibotSimulator>[1]} simOpts
  */
-async function connected(simOpts = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(fossibotDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createFossibotSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'fossibot-ble' });
-  return {
-    session,
-    sim,
-    snapshots,
-    async close() {
-      await session.disconnect();
-      sim.stop();
-    },
-  };
-}
+const connected = (simOpts = {}) =>
+  linkSession({ drivers: fossibotDrivers, selection: 'fossibot-ble', attach: (device) => createFossibotSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts }) });
 
 test('session: probe, poll, info, settings and verified writes', async () => {
   const c = await connected();
@@ -221,35 +189,17 @@ test('session: an AFERIY unit is named by its model constant', async () => {
 test('detection: the A002 service leads to the Fossibot driver', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 500 });
-  /** @type {any[]} */
-  const sims = [];
-  const handle = {
+  const handle = fakeBleHandle(log, {
     name: 'POWER-1A2B',
-    connected: false,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return [0xa002, 0x1800].map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ chunkSize?: number }} profile */
-    async openChannel(profile) {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(createFossibotSimulator(device, { stepMs: 0, answerDelayMs: 5 }));
-      return host;
-    },
-  };
+    services: [0xa002, 0x1800],
+    attach: (device) => createFossibotSimulator(device, { stepMs: 0, answerDelayMs: 5 }),
+  });
   await session.connect({ kind: 'ble', handle, selection: 'auto' });
   try {
     assert.equal(session.definition?.id, 'fossibot-ble');
   } finally {
     await session.disconnect();
-    sims.forEach((s) => s.stop());
+    handle.sims.forEach((s) => s.stop());
   }
 });
 

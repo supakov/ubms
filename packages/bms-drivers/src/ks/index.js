@@ -15,7 +15,7 @@ import { ksDefinition } from './driver.js';
  */
 export const ksDrivers = [ksDefinition];
 
-export { KS_BLE_PROFILE, KS_VENDOR, KsDriver, VARIANT, ksDefinition, ksInfo, ksSnapshot, statusProblem } from './driver.js';
+export { KS_VENDOR, KsDriver, VARIANT, ksDefinition, ksInfo, ksSnapshot, statusProblem } from './driver.js';
 export { createKsSimulator } from './simulator.js';
 export { buildKsSchema, decodeKsSettings, rawToValue, valueToRaw } from './settings.js';
 export * as ksProtocol from './protocol.js';

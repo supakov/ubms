@@ -1,6 +1,7 @@
 import { msg } from '@ubms/bms-core';
 import { FrameAssembler, concat, crc16Modbus, hex, u16be } from '@ubms/transport';
 import { aes128CbcDecrypt, aes128CbcEncrypt, latin1, sha256Hex } from '../common/crypto.js';
+import { errorText, h2, round1 } from '../common/util.js';
 
 /**
  * Deye "AA 55" protocol of the low voltage ESS batteries (LVESS BMS), on the RS485 pins of the
@@ -189,8 +190,6 @@ export function createAa55Assembler({ onFrame, onDiscard }) {
 
 /** @param {number} raw */
 const temp40 = (raw) => raw - 40;
-/** @param {number} v @param {number} [d] */
-const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
 
 /**
  * Text of a fixed field: up to the first NUL, trailing spaces removed.
@@ -238,7 +237,7 @@ export const CURRENT_OFFSET_SWITCH = 15000;
  */
 export function decodeCurrent(raw) {
   const offset = raw < CURRENT_OFFSET_SWITCH ? 3000 : 30000;
-  const current = round((raw - offset) * 0.1, 1);
+  const current = round1((raw - offset) * 0.1);
   return { offset, current: Math.abs(current) <= 1000 ? current : undefined };
 }
 
@@ -286,24 +285,24 @@ export function parseMain(d) {
   const { offset, current } = decodeCurrent(currentRaw);
   /** @type {MainInfo} */
   const m = {
-    heatingCurrent: round(u16be(d, 0) * 0.1),
-    socAh: round(u16be(d, 2) * 0.1),
-    soh: round(u16be(d, 4) * 0.1),
+    heatingCurrent: round1(u16be(d, 0) * 0.1),
+    socAh: round1(u16be(d, 2) * 0.1),
+    soh: round1(u16be(d, 4) * 0.1),
     mosTemp: temp40(d[6]),
     boardTemp: temp40(d[7]),
     heaterTemp: temp40(d[8]),
     cycles: u16be(d, 9),
     statusByte: d[11],
-    chargeCurrentLimit: round(u16be(d, 12) * 0.1),
-    dischargeCurrentLimit: round(u16be(d, 14) * 0.1),
+    chargeCurrentLimit: round1(u16be(d, 12) * 0.1),
+    dischargeCurrentLimit: round1(u16be(d, 14) * 0.1),
     heatRequest: d[16],
     chargeRequest: d[17],
     subState: d[18],
-    voltage: round(u16be(d, 19) * 0.1),
+    voltage: round1(u16be(d, 19) * 0.1),
     currentRaw,
     current,
     currentOffset: offset,
-    soc: round(u16be(d, 23) * 0.1),
+    soc: round1(u16be(d, 23) * 0.1),
     mosState: d[25],
     batteryType: d[26],
     life: d[27],
@@ -394,7 +393,7 @@ export function parseAlarmBlock(d) {
 export function describeAa55(f) {
   const p = parseFrame(f);
   if (!p) return null;
-  const what = COMMAND_NAMES[/** @type {keyof typeof COMMAND_NAMES} */ (p.command)] ?? `Command 0x${p.command.toString(16).toUpperCase().padStart(2, '0')}`;
+  const what = COMMAND_NAMES[/** @type {keyof typeof COMMAND_NAMES} */ (p.command)] ?? `Command ${h2(p.command)}`;
   const answer = p.length > 0;
   return {
     name: `Deye ${what} ${answer ? 'answer' : 'request'}`,
@@ -408,7 +407,7 @@ export function describeAa55(f) {
         if (p.command === CMD.CELLS) return { ...out, ...parseCells(p.data) };
         if (p.command === CMD.ALARMS) return { ...out, ...parseAlarmBlock(p.data) };
       } catch (err) {
-        return { ...out, error: err instanceof Error ? err.message : String(err) };
+        return { ...out, error: errorText(err) };
       }
       return { ...out, data: hex(p.data) };
     },

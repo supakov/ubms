@@ -24,48 +24,19 @@ import { createSeplosV2Simulator, seplosDrivers, seplosV2Definition } from '../s
 import { createJbdSimulator } from '../src/jbd/index.js';
 import { drivers } from '../src/index.js';
 import * as SeplosV2 from '../src/seplos/protocol-v2.js';
+import { fakeBleHandle, fakeSerialPort, loadVectors, near, vectorLookup } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, description: string, source: string, expected: Record<string, any>, expectedComputed?: boolean }>} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/deye.json', import.meta.url), 'utf8'));
+const vectors = loadVectors('deye');
 /** @type {Array<{ id: string, variant: string, link: string, direction: string, hex: string }>} */
-const seplosVectors = JSON.parse(readFileSync(new URL('./vectors/seplos.json', import.meta.url), 'utf8'));
+const seplosVectors = loadVectors('seplos');
 /** @type {Array<{ id: string, hex: string }>} */
-const neeyVectors = JSON.parse(readFileSync(new URL('./vectors/neey.json', import.meta.url), 'utf8'));
+const neeyVectors = loadVectors('neey');
 
-/** @param {string} id */
-const byId = (id) => {
-  const v = vectors.find((x) => x.id === id);
-  if (!v) throw new Error(`no vector ${id}`);
-  return v;
-};
+const byId = vectorLookup(vectors);
 /** @param {string} id */
 const bytesOf = (id) => fromHex(byId(id).hex);
 const EM_DASH = String.fromCharCode(0x2014);
-
-/**
- * Deep comparison with a tolerance for numbers; only the keys of `expected` are compared.
- * @param {any} actual
- * @param {any} expected
- * @param {string} path
- */
-function near(actual, expected, path) {
-  if (typeof expected === 'number') {
-    assert.equal(typeof actual, 'number', `${path}: expected a number, got ${JSON.stringify(actual)}`);
-    assert.ok(Math.abs(actual - expected) < 1e-9, `${path}: ${actual} != ${expected}`);
-    return;
-  }
-  if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${path}: expected an array, got ${JSON.stringify(actual)}`);
-    assert.equal(actual.length, expected.length, `${path}: length`);
-    expected.forEach((e, i) => near(actual[i], e, `${path}[${i}]`));
-    return;
-  }
-  if (expected && typeof expected === 'object') {
-    for (const k of Object.keys(expected)) near(actual?.[k], expected[k], `${path}.${k}`);
-    return;
-  }
-  assert.equal(actual, expected, path);
-}
 
 /** @param {string} s */
 const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
@@ -1389,36 +1360,22 @@ test('registry: this family together with the existing drivers', async () => {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs: 1500 });
     const name = 'BAT2312345678901';
-    /** @type {any[]} */
-    const sims = [];
-    const handle = {
+    const handle = fakeBleHandle(log, {
       name,
-      connected: false,
-      async connect() {
-        this.connected = true;
-      },
-      async disconnect() {
-        this.connected = false;
-      },
-      async discover() {
-        return [0xfff1, 0x180a].map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-      },
-      /** @param {{ chunkSize?: number }} profile */
-      async openChannel(profile) {
-        const { host, device } = createLinkPair({ log, name, deviceChunkSize: 20 });
+      linkName: name,
+      services: [0xfff1, 0x180a],
+      chunk: (profile) => {
         assert.ok((profile.chunkSize ?? 0) >= 32);
-        await host.open();
-        await device.open();
-        sims.push(createDeyeBleSimulator(device, { tickMs: 0, name }));
-        return host;
+        return 20;
       },
-    };
+      attach: (device) => createDeyeBleSimulator(device, { tickMs: 0, name }),
+    });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'deye-ble');
     } finally {
       await session.disconnect();
-      for (const s of sims) s.stop();
+      for (const s of handle.sims) s.stop();
     }
   }
 
@@ -1427,31 +1384,17 @@ test('registry: this family together with the existing drivers', async () => {
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs: 600 });
-    /** @type {number[]} */
-    const bauds = [];
-    /** @type {any[]} */
-    const sims = [];
-    const port = {
-      /** @param {{ baudRate: number }} opts */
-      async openLink(opts) {
-        bauds.push(opts.baudRate);
-        const { host, device } = createLinkPair({ log, kind: 'serial' });
-        await host.open();
-        await device.open();
-        if (opts.baudRate === 9600) sims.push(createDeyeRs485Simulator(device, { tickMs: 0 }));
-        return host;
-      },
-    };
+    const port = fakeSerialPort(log, (device) => createDeyeRs485Simulator(device, { tickMs: 0 }), { baudRate: 9600 });
     await session.connect({ kind: 'serial', handle: port, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'deye-rs485');
-      assert.equal(bauds.at(-1), 9600);
+      assert.equal(port.baudRates.at(-1), 9600);
       assert.ok(!log.entries().some((e) => /Probing Seplos/.test(e.text ?? '')), 'found before the Seplos trials');
       // The pack only ever saw its own reads: the foreign probes did not parse as AA 55 frames.
-      for (const s of sims) assert.ok(s.state.received.every((/** @type {any} */ x) => x.address === 1 && x.command >= 1 && x.command <= 4));
+      for (const s of port.sims) assert.ok(s.state.received.every((/** @type {any} */ x) => x.address === 1 && x.command >= 1 && x.command <= 4));
     } finally {
       await session.disconnect();
-      for (const s of sims) s.stop();
+      for (const s of port.sims) s.stop();
     }
   }
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep } from '@ubms/transport';
+import { ProtocolLog, createLinkPair } from '@ubms/transport';
 import { BmsSession, DriverRegistry, portTotals } from '@ubms/bms-core';
 import {
   BLUETTI_VENDOR,
@@ -20,53 +20,10 @@ import {
 import { createJbdSimulator } from '../src/jbd/index.js';
 import { P256, publicKey } from '../src/common/ecc.js';
 import { drivers, installKeyFiles, setKeyMaterial } from '../src/index.js';
+import { bytes, fakeBleHandle, hx, linkSession, waitFor as waitForWithin } from './helpers.js';
 
-/** @param {string} s */
-const bytes = (s) => fromHex(s.replace(/\s+/g, ''));
-/** Hex with a space between bytes. @param {Uint8Array} b */
-const hx = (b) => (hex(b).match(/../g) ?? []).join(' ');
-
-/** @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 8000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
-
-/**
- * Fake Bluetooth device: every opened profile gets a fresh link pair with a device attached.
- * @param {ProtocolLog} log
- * @param {{ name?: string, services?: number[], attach: (device: any) => any }} o
- */
-function fakeBleHandle(log, { name = 'AC200PL2425000061395', services = [0xff00, 0x1800], attach }) {
-  /** @type {any[]} */
-  const sims = [];
-  return {
-    name,
-    connected: false,
-    sims,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return services.map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ id: string, chunkSize?: number }} profile */
-    async openChannel(profile) {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
+/** waitFor with room for the encrypted handshake. @param {() => any} cond */
+const waitFor = (cond) => waitForWithin(cond, 8000);
 
 /**
  * Session on a direct link to a simulator. An encrypted simulator signs with a test key of its own,
@@ -75,26 +32,10 @@ function fakeBleHandle(log, { name = 'AC200PL2425000061395', services = [0xff00,
  * @param {Record<string, any>} [options] driver options
  */
 async function connected(simOpts = {}, options) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(bluettiDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createBluettiSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  const driverOptions = options ?? (sim.devicePublicKey ? { bluettiDeviceKey: sim.devicePublicKey } : {});
-  await session.connect({ kind: 'link', link: host, selection: 'bluetti-ble', options: driverOptions });
-  return {
-    session,
-    sim,
-    snapshots,
-    log,
-    async close() {
-      await session.disconnect();
-      sim.stop();
-    },
-  };
+  const c = await linkSession({ drivers: bluettiDrivers, attach: (device) => createBluettiSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts }) });
+  const driverOptions = options ?? (c.sim.devicePublicKey ? { bluettiDeviceKey: c.sim.devicePublicKey } : {});
+  await c.session.connect({ kind: 'link', link: c.host, selection: 'bluetti-ble', options: driverOptions });
+  return c;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -456,7 +397,7 @@ test('detection: the full registry gives a named station to BLUETTI first and a 
     /** @type {string[]} */
     const probed = [];
     session.on('detect', (/** @type {any} */ e) => probed.push(e.driverId));
-    const handle = fakeBleHandle(log, { attach: (device) => createBluettiSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
+    const handle = fakeBleHandle(log, { name: 'AC200PL2425000061395', attach: (device) => createBluettiSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'bluetti-ble');
@@ -484,22 +425,13 @@ test('demo: the simulator connects like the app demo', async () => {
   const demo = bluettiDefinition.demo;
   assert.ok(demo);
   assert.match(demo.name, /\(demo\)$/);
-  const log = new ProtocolLog();
-  const { host, device } = createLinkPair({ log, deviceChunkSize: demo.chunkSize ?? 0 });
-  await device.open();
-  const sim = demo.create(device);
-  const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 1000 });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'bluetti-ble' });
+  const c = await linkSession({ drivers, attach: demo.create, selection: 'bluetti-ble', pollIntervalMs: 1000, chunk: demo.chunkSize ?? 0 });
   try {
-    await waitFor(() => snapshots.length >= 1);
-    assert.equal(snapshots[0].ports.length, 4);
-    assert.equal(snapshots[0].cells, undefined);
+    await waitFor(() => c.snapshots.length >= 1);
+    assert.equal(c.snapshots[0].ports.length, 4);
+    assert.equal(c.snapshots[0].cells, undefined);
   } finally {
-    await session.disconnect();
-    sim.stop?.();
+    await c.close();
   }
 });
 

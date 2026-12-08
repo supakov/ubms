@@ -1,4 +1,5 @@
 import { msg } from '@ubms/bms-core';
+import { compact, round1, within } from '../common/util.js';
 import { bool, decodeMessage, float, int, uint } from './protobuf.js';
 
 /**
@@ -347,41 +348,33 @@ const AC_OUTPUT = msg('AC output');
 const CAR_OUTPUT = msg('12 V output');
 const USB_OUTPUT = msg('USB output');
 
-/** @param {number | undefined} v @param {number} lo @param {number} hi */
-const within = (v, lo, hi) => (v !== undefined && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
-
-/** @param {number | undefined} v */
-const round1 = (v) => (v === undefined ? undefined : Math.round(v * 10) / 10);
-
 /**
  * @param {StationValues} v
  * @param {{ usbSwitch?: boolean }} [opts]
  * @returns {Omit<BmsSnapshot, 'timestamp'>}
  */
 export function stationSnapshot(v, { usbSwitch = false } = {}) {
-  /** @param {PowerPort} p */
-  const clean = (p) => /** @type {PowerPort} */ (Object.fromEntries(Object.entries(p).filter(([, x]) => x !== undefined)));
   /** @type {PowerPort[]} */
   const ports = [
-    clean({ id: 'ac_in', label: AC_INPUT, direction: 'in', power: round1(v.acIn) }),
-    clean({ id: 'solar_in', label: SOLAR_INPUT, direction: 'in', power: round1(v.solarIn) }),
+    compact({ id: 'ac_in', label: AC_INPUT, direction: 'in', power: round1(v.acIn) }),
+    compact({ id: 'solar_in', label: SOLAR_INPUT, direction: 'in', power: round1(v.solarIn) }),
   ];
-  if (v.solar2In !== undefined) ports.push(clean({ id: 'solar2_in', label: SOLAR2_INPUT, direction: 'in', power: round1(v.solar2In) }));
+  if (v.solar2In !== undefined) ports.push(compact({ id: 'solar2_in', label: SOLAR2_INPUT, direction: 'in', power: round1(v.solar2In) }));
   ports.push(
-    clean({ id: 'ac_out', label: AC_OUTPUT, direction: 'out', power: round1(v.acOut), on: v.acOn }),
-    clean({ id: 'car_out', label: CAR_OUTPUT, direction: 'out', power: round1(v.carOut), on: v.carOn }),
-    clean({ id: 'usb_out', label: USB_OUTPUT, direction: 'out', power: round1(v.usbOut), on: v.usbOn }),
+    compact({ id: 'ac_out', label: AC_OUTPUT, direction: 'out', power: round1(v.acOut), on: v.acOn }),
+    compact({ id: 'car_out', label: CAR_OUTPUT, direction: 'out', power: round1(v.carOut), on: v.carOn }),
+    compact({ id: 'usb_out', label: USB_OUTPUT, direction: 'out', power: round1(v.usbOut), on: v.usbOn }),
   );
   /** @type {Omit<BmsSnapshot, 'timestamp'>} */
   const snap = { ports, alarms: [] };
   const soc = within(v.soc, 0, 100);
-  if (soc !== undefined) snap.soc = Math.round(soc * 10) / 10;
+  if (soc !== undefined) snap.soc = round1(soc);
   const soh = within(v.soh, 0, 100);
   if (soh !== undefined) snap.soh = Math.round(soh);
   const voltage = within(v.voltage, 5, 100);
   if (voltage !== undefined) snap.voltage = Math.round(voltage * 100) / 100;
   if (voltage !== undefined && v.current !== undefined && Math.abs(v.current) < 500) snap.current = Math.round(v.current * 100) / 100;
-  if (v.batteryPower !== undefined && Number.isFinite(v.batteryPower)) snap.power = Math.round(v.batteryPower * 10) / 10;
+  if (v.batteryPower !== undefined && Number.isFinite(v.batteryPower)) snap.power = round1(v.batteryPower);
   if (v.cycles !== undefined && v.cycles < 100000) snap.cycles = v.cycles;
   const full = within(v.capacityFull, 0.1, 2000);
   if (full !== undefined) snap.capacityFull = full;

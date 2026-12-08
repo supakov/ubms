@@ -1,5 +1,7 @@
-import { FrameAssembler, crc16Modbus, hex, u16be } from '@ubms/transport';
+import { FrameAssembler, hex, u16be } from '@ubms/transport';
 import { alarm, msg } from '@ubms/bms-core';
+import { encodeReadRequest, encodeWriteMultiple, modbusCrcOk, withModbusCrc } from '../common/modbus.js';
+import { r as rnd } from '../common/util.js';
 import { KELVIN, mergeAlarms, rawText, tempFromRaw } from './protocol-v2.js';
 
 /**
@@ -40,31 +42,16 @@ export const EXCEPTION = Object.freeze({ ILLEGAL_FUNCTION: 0x01, ILLEGAL_ADDRESS
 /** Signed value of a u16 register. @param {number} v */
 const s16 = (v) => (v << 16) >> 16;
 
-/** @param {number} v @param {number} d */
-const rnd = (v, d) => {
-  const f = 10 ** d;
-  return Math.round(v * f) / f;
-};
-
 // ---------------------------------------------------------------------------------------------
 // Framing (spec 3.3)
 // ---------------------------------------------------------------------------------------------
 
-/** Append the Modbus CRC, low byte first. @param {ArrayLike<number>} body */
-export function withCrc(body) {
-  const out = new Uint8Array(body.length + 2);
-  out.set(body, 0);
-  const crc = crc16Modbus(out, 0, body.length);
-  out[body.length] = crc & 0xff;
-  out[body.length + 1] = crc >> 8;
-  return out;
-}
-
-/** @param {Uint8Array} f */
-export const crcOk = (f) => f.length >= 4 && crc16Modbus(f, 0, f.length - 2) === (f[f.length - 2] | (f[f.length - 1] << 8));
+/** The Modbus CRC, low byte first: append it, check it. */
+export const withCrc = withModbusCrc;
+export const crcOk = modbusCrcOk;
 
 /** Read request (function 0x04 registers or 0x01 coils). @param {number} address @param {number} fn @param {number} start @param {number} count */
-export const encodeRead = (address, fn, start, count) => withCrc([address, fn, start >> 8, start & 0xff, count >> 8, count & 0xff]);
+export const encodeRead = (address, fn, start, count) => encodeReadRequest(address, fn, start, count);
 
 /** @param {number} address @param {{ fn: number, start: number, count: number }} block */
 export const encodeBlockRead = (address, block) => encodeRead(address, block.fn, block.start, block.count);
@@ -75,11 +62,7 @@ export const encodeBlockRead = (address, block) => encodeRead(address, block.fn,
  * @param {number} start
  * @param {number[]} values u16 each
  */
-export function encodeWriteRegisters(address, start, values) {
-  const body = [address, FN.WRITE_REGISTERS, start >> 8, start & 0xff, values.length >> 8, values.length & 0xff, values.length * 2];
-  for (const v of values) body.push((v >> 8) & 0xff, v & 0xff);
-  return withCrc(body);
-}
+export const encodeWriteRegisters = (address, start, values) => encodeWriteMultiple(address, start, values);
 
 /**
  * Function 0x0F write of coils (bit 0 of the first byte is the coil at `start`).

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep } from '@ubms/transport';
+import { ProtocolLog, createLinkPair } from '@ubms/transport';
 import { BmsSession, DriverRegistry } from '@ubms/bms-core';
 import {
   MARSTEK_VENDOR,
@@ -15,21 +15,10 @@ import {
 } from '../src/marstek/index.js';
 import { createJbdSimulator } from '../src/jbd/index.js';
 import { drivers } from '../src/index.js';
+import { bytes, fakeBleHandle, hx as spacedHex, linkSession, waitFor } from './helpers.js';
 
-/** @param {string} s */
-const bytes = (s) => fromHex(s.replace(/\s+/g, ''));
 /** Lower case hex with a space between bytes. @param {Uint8Array} b */
-const hx = (b) => (hex(b).match(/../g) ?? []).join(' ').toLowerCase();
-
-/** @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 8000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
+const hx = (b) => spacedHex(b).toLowerCase();
 
 /**
  * Runtime info answer of a Venus E v2 (Control firmware 153), from the vendor app capture
@@ -45,62 +34,16 @@ const BMS_FRAME = bytes(
 );
 
 /**
- * Fake Bluetooth device: every opened profile gets a fresh link pair with a device attached.
- * @param {ProtocolLog} log
- * @param {{ name?: string, services?: number[], attach: (device: any) => any }} o
- */
-function fakeBleHandle(log, { name = 'MST_ACCP_7f3a', services = [0xff00, 0x1800], attach }) {
-  /** @type {any[]} */
-  const sims = [];
-  return {
-    name,
-    connected: false,
-    sims,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return services.map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ id: string, chunkSize?: number }} profile */
-    async openChannel(profile) {
-      const { host, device } = createLinkPair({ log, name, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
-
-/**
  * Session on a direct link to a simulator.
  * @param {Parameters<typeof createMarstekSimulator>[1]} simOpts
  */
-async function connected(simOpts = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(marstekDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, name: 'MST_ACCP_7f3a', deviceChunkSize: 20 });
-  await device.open();
-  const sim = createMarstekSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'marstek-ble' });
-  return {
-    session,
-    sim,
-    snapshots,
-    log,
-    async close() {
-      await session.disconnect();
-      sim.stop();
-    },
-  };
-}
+const connected = (simOpts = {}) =>
+  linkSession({
+    drivers: marstekDrivers,
+    selection: 'marstek-ble',
+    linkName: 'MST_ACCP_7f3a',
+    attach: (device) => createMarstekSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts }),
+  });
 
 // ---------------------------------------------------------------------------------------------
 // Frames (spec 3, 4, 8)
@@ -330,7 +273,7 @@ test('session: a Venus E: probe, poll, info, settings and verified writes', { ti
     assert.equal(c.session.definition?.id, 'marstek-ble');
     assert.equal(driver.model, 'Venus E', 'from the advertised name');
     assert.deepEqual(driver.capabilities, { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 });
-    await waitFor(() => c.snapshots.length >= 1);
+    await waitFor(() => c.snapshots.length >= 1, 8000);
     const s = c.snapshots.at(-1);
     assert.equal(s.soc, 62);
     assert.equal(s.cells.length, 16);
@@ -412,7 +355,7 @@ test('detection: a named Venus goes to Marstek first, a JBD still to JBD', { tim
     /** @type {string[]} */
     const probed = [];
     session.on('detect', (/** @type {any} */ e) => probed.push(e.driverId));
-    const handle = fakeBleHandle(log, { attach: (device) => createMarstekSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
+    const handle = fakeBleHandle(log, { name: 'MST_ACCP_7f3a', linkName: 'MST_ACCP_7f3a', attach: (device) => createMarstekSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'marstek-ble');
@@ -425,7 +368,7 @@ test('detection: a named Venus goes to Marstek first, a JBD still to JBD', { tim
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 500 });
-    const handle = fakeBleHandle(log, { name: 'JBD-SP04S034', attach: (device) => createJbdSimulator(device) });
+    const handle = fakeBleHandle(log, { name: 'JBD-SP04S034', linkName: 'JBD-SP04S034', attach: (device) => createJbdSimulator(device) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'jbd');
@@ -440,22 +383,13 @@ test('demo: the simulator connects like the app demo', async () => {
   const demo = marstekDefinition.demo;
   assert.ok(demo);
   assert.match(demo.name, /\(demo\)$/);
-  const log = new ProtocolLog();
-  const { host, device } = createLinkPair({ log, deviceChunkSize: demo.chunkSize ?? 0 });
-  await device.open();
-  const sim = demo.create(device);
-  const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 1000 });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'marstek-ble' });
+  const c = await linkSession({ drivers, attach: demo.create, selection: 'marstek-ble', pollIntervalMs: 1000, chunk: demo.chunkSize ?? 0 });
   try {
-    await waitFor(() => snapshots.length >= 1);
-    assert.equal(snapshots[0].cells.length, 16);
-    assert.ok(snapshots[0].ports.length >= 3);
+    await waitFor(() => c.snapshots.length >= 1, 8000);
+    assert.equal(c.snapshots[0].cells.length, 16);
+    assert.ok(c.snapshots[0].ports.length >= 3);
   } finally {
-    await session.disconnect();
-    sim.stop?.();
+    await c.close();
   }
 });
 

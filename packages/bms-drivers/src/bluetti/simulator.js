@@ -1,5 +1,6 @@
 import { latin1, randomBytes, sha256 } from '../common/crypto.js';
 import { P256, bytesToBigInt, privateKeyFrom, publicKey, sharedSecret } from '../common/ecc.js';
+import { serve } from '../common/sim.js';
 import { every } from '../common/util.js';
 import {
   DATA_HEADER,
@@ -248,8 +249,7 @@ export function createBluettiSimulator(link, opts = {}) {
     const session = sealedAssembler(true);
     assembler = { push: (c) => (crypt.phase === 'challenge' ? waiting : session).push(c) };
   }
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => assembler.push(c));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
+  const stopServing = serve(link, assembler, step, stepMs);
   let challenge = encodeKex(KEX.CHALLENGE, crypt?.challenge ?? []);
   let stopChallenge = crypt ? every(() => reply(challenge), 1000) : () => {};
   if (crypt) reply(challenge);
@@ -283,9 +283,8 @@ export function createBluettiSimulator(link, opts = {}) {
       reply(challenge);
     },
     stop() {
-      stopTimer();
+      stopServing();
       stopChallenge();
-      off();
     },
   };
 }

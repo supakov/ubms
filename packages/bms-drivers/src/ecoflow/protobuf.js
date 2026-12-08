@@ -103,29 +103,10 @@ export function float(f, n) {
 }
 
 /**
- * Length delimited field (bytes, string or nested message).
- * @param {Fields} f
- * @param {number} n
- */
-export function bytes(f, n) {
-  const e = last(f, n);
-  return e?.wire === 2 ? e.value : undefined;
-}
-
-/**
- * All occurrences of a repeated message field.
- * @param {Fields} f
- * @param {number} n
- */
-export function messages(f, n) {
-  return (f.get(n) ?? []).filter((e) => e.wire === 2).map((e) => /** @type {Uint8Array} */ (e.value));
-}
-
-/**
  * @param {number | bigint} value
  * @returns {number[]}
  */
-export function encodeVarint(value) {
+function encodeVarint(value) {
   let v = BigInt.asUintN(64, BigInt(value));
   /** @type {number[]} */
   const out = [];
@@ -144,15 +125,6 @@ export function encodeVarint(value) {
  */
 export function varintField(field, value) {
   return [...encodeVarint(field * 8), ...encodeVarint(typeof value === 'boolean' ? (value ? 1 : 0) : value)];
-}
-
-/**
- * Length delimited field (nested message).
- * @param {number} field
- * @param {ArrayLike<number>} body
- */
-export function messageField(field, body) {
-  return [...encodeVarint(field * 8 + 2), ...encodeVarint(body.length), ...Array.from(body)];
 }
 
 /**

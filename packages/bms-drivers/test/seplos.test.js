@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep } from '@ubms/transport';
 import { BaseDriver, BmsSession, DriverRegistry, SETTING_GROUPS, ALARMS, SETTINGS, fieldMap, validateAll, warnAll } from '@ubms/bms-core';
 import * as V2 from '../src/seplos/protocol-v2.js';
@@ -24,54 +24,15 @@ import {
 import { createDalySimulator, createDalyModbusSimulator, dalyDrivers } from '../src/daly/index.js';
 import { createJbdSimulator, jbdDrivers } from '../src/jbd/index.js';
 import { drivers } from '../src/index.js';
+import { fakeBleHandle, fakeSerialPort, loadVectors, near, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, description: string, expected: Record<string, any>, expectedComputed?: boolean }>} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/seplos.json', import.meta.url), 'utf8'));
-/** @param {string} id */
-const byId = (id) => {
-  const v = vectors.find((x) => x.id === id);
-  if (!v) throw new Error(`no vector ${id}`);
-  return v;
-};
+const vectors = loadVectors('seplos');
+const byId = vectorLookup(vectors);
 /** @param {string} id */
 const bytesOf = (id) => fromHex(byId(id).hex);
 
 const EM_DASH = String.fromCharCode(0x2014);
-
-/**
- * Deep comparison with a tolerance for numbers; only the keys of `expected` are compared.
- * @param {any} actual
- * @param {any} expected
- * @param {string} path
- */
-function near(actual, expected, path) {
-  if (typeof expected === 'number') {
-    assert.equal(typeof actual, 'number', `${path}: expected a number, got ${JSON.stringify(actual)}`);
-    assert.ok(Math.abs(actual - expected) < 1e-9, `${path}: ${actual} != ${expected}`);
-    return;
-  }
-  if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${path}: expected an array, got ${JSON.stringify(actual)}`);
-    assert.equal(actual.length, expected.length, `${path}: length`);
-    expected.forEach((e, i) => near(actual[i], e, `${path}[${i}]`));
-    return;
-  }
-  if (expected && typeof expected === 'object') {
-    for (const k of Object.keys(expected)) near(actual?.[k], expected[k], `${path}.${k}`);
-    return;
-  }
-  assert.equal(actual, expected, path);
-}
-
-/** @param {() => boolean} cond */
-async function waitFor(cond, timeout = 5000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(10);
-  }
-  assert.fail('condition not met in time');
-}
 
 // ---------------------------------------------------------------------------------------------
 // Vector decoding
@@ -342,7 +303,7 @@ test('assemblers: frames of the other families are never taken for Seplos frames
   assert.ok(families.length >= 4);
   for (const name of families) {
     /** @type {Array<{ hex: string, direction: string }>} */
-    const foreign = JSON.parse(readFileSync(new URL(`./vectors/${name}.json`, import.meta.url), 'utf8'));
+    const foreign = loadVectors(name);
     /** @type {Uint8Array[]} */
     const got = [];
     const asms = [
@@ -1247,7 +1208,7 @@ test('session: V3 over Bluetooth, snapshot, settings, two register write, switch
     assert.equal(snap.capacityNominal, 280);
     assert.deepEqual(snap.switches, { discharge: true, charge: true, heater: false });
     assert.equal(snap.temperatures.length, 6);
-    await waitFor(() => !!session.info?.serialNumber);
+    await waitFor(() => !!session.info?.serialNumber, 5000, 10);
     assert.equal(session.info?.serialNumber, 'SP05B2312190075');
     assert.equal(session.info?.model, 'BMS16S200A-SP05B');
     assert.equal(session.info?.extra?.inverterProtocol.value, 'Victron Can Protocol');
@@ -1374,7 +1335,7 @@ test('session: V2 over Bluetooth, master with a slave, late parameter answer ski
     assert.equal(snap.temperatures.length, 6);
     assert.equal(snap.extra.packCount.value, 2);
     assert.ok(snap.extra.bankVoltage);
-    await waitFor(() => !!session.info?.extra?.canProtocol);
+    await waitFor(() => !!session.info?.extra?.canProtocol, 5000, 10);
     assert.equal(session.info?.extra?.canProtocol.value, 'Victron');
     assert.equal(session.info?.extra?.batteryType.value, 'Lithium iron phosphate (LFP)');
     const settings = await session.loadSettings();
@@ -1502,7 +1463,7 @@ test('session: V2 ASCII on RS485, telemetry and alarms, block write with the fre
     );
     sim.overrides.events = null;
     sim.overrides.cellAlarms = null;
-    await waitFor(() => session.info?.extra?.protocolVersion?.value === '2.0');
+    await waitFor(() => session.info?.extra?.protocolVersion?.value === '2.0', 5000, 10);
     const settings = await session.loadSettings();
     assert.equal(/** @type {any} */ (settings.values)['system.cell_count'], 16);
     const remaining = Math.round(sim.battery.remainingAh * 100) / 100;
@@ -1525,64 +1486,6 @@ test('session: V2 ASCII on RS485, telemetry and alarms, block write with the fre
     sim.stop();
   }
 });
-
-/**
- * Fake serial port: every open gets a link pair with a simulator at the matching baud rate.
- * @param {ProtocolLog} log
- * @param {number} baud
- * @param {(device: any) => any} attach
- */
-function fakeSerialPort(log, baud, attach) {
-  /** @type {any[]} */
-  const sims = [];
-  /** @type {number[]} */
-  const baudRates = [];
-  return {
-    sims,
-    baudRates,
-    /** @param {{ baudRate: number }} opts */
-    async openLink(opts) {
-      baudRates.push(opts.baudRate);
-      const { host, device } = createLinkPair({ log, kind: 'serial' });
-      await host.open();
-      await device.open();
-      if (opts.baudRate === baud) sims.push(attach(device));
-      return host;
-    },
-  };
-}
-
-/** @param {ProtocolLog} log @param {string} name @param {number[]} services @param {(device: any) => any} attach */
-function fakeBleHandle(log, name, services, attach) {
-  /** @type {string[]} */
-  const profiles = [];
-  /** @type {any[]} */
-  const sims = [];
-  return {
-    name,
-    profiles,
-    sims,
-    connected: false,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return services.map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ id: string, chunkSize?: number }} profile */
-    async openChannel(profile) {
-      profiles.push(profile.id);
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
 
 /** The existing drivers with this family after Daly and before Atorch (spec 11.4). */
 function combinedDrivers() {
@@ -1643,7 +1546,7 @@ test('registry: this family together with the existing drivers', async () => {
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs: 1000 });
-    const handle = fakeBleHandle(log, 'BP00', [0xff00, 0x180a], (d) => createSeplosV2BleSimulator(d, { tickMs: 0 }));
+    const handle = fakeBleHandle(log, { name: 'BP00', services: [0xff00, 0x180a], attach: (d) => createSeplosV2BleSimulator(d, { tickMs: 0 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'seplos-v2-ble');
@@ -1655,7 +1558,7 @@ test('registry: this family together with the existing drivers', async () => {
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs: 1000 });
-    const handle = fakeBleHandle(log, 'SP05B2312190075', [0xfff0], (d) => createSeplosV3Simulator(d, { tickMs: 0 }));
+    const handle = fakeBleHandle(log, { name: 'SP05B2312190075', services: [0xfff0], attach: (d) => createSeplosV3Simulator(d, { tickMs: 0 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'seplos-v3');
@@ -1668,7 +1571,7 @@ test('registry: this family together with the existing drivers', async () => {
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs: 1000 });
-    const handle = fakeBleHandle(log, 'DL-40D63C3223A2', [0xfff0], (d) => createDalyModbusSimulator(d, { tickMs: 0 }));
+    const handle = fakeBleHandle(log, { name: 'DL-40D63C3223A2', services: [0xfff0], attach: (d) => createDalyModbusSimulator(d, { tickMs: 0 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.family, 'daly');
@@ -1680,7 +1583,7 @@ test('registry: this family together with the existing drivers', async () => {
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs: 800 });
-    const port = fakeSerialPort(log, 9600, (d) => createSeplosV2Simulator(d, { tickMs: 0 }));
+    const port = fakeSerialPort(log, (d) => createSeplosV2Simulator(d, { tickMs: 0 }), { baudRate: 9600 });
     await session.connect({ kind: 'serial', handle: port, selection: 'family:seplos' });
     try {
       assert.deepEqual(port.baudRates, [19200, 19200, 9600]);

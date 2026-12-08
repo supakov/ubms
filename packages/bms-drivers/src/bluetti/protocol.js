@@ -1,4 +1,6 @@
-import { FrameAssembler, crc16Modbus } from '@ubms/transport';
+import { FrameAssembler } from '@ubms/transport';
+import { encodeException as modbusException, encodeReadRequest, encodeReadResponse as modbusReadResponse, encodeWriteSingle, modbusCrcOk, withModbusCrc } from '../common/modbus.js';
+import { h4 } from '../common/util.js';
 
 /**
  * BLUETTI power stations over Bluetooth LE: Modbus RTU frames through service FF00
@@ -44,18 +46,8 @@ const KEX_NAMES = {
 /** Longest response accepted: 125 registers (Modbus limit). */
 const MAX_FRAME = 5 + 2 * 125;
 
-/** @param {number[]} bytes */
-export function withCrc(bytes) {
-  const crc = crc16Modbus(bytes);
-  return Uint8Array.from([...bytes, crc & 0xff, crc >> 8]);
-}
-
-/** @param {Uint8Array} f */
-export function crcOk(f) {
-  if (f.length < 4) return false;
-  const crc = crc16Modbus(f, 0, f.length - 2);
-  return f[f.length - 2] === (crc & 0xff) && f[f.length - 1] === crc >> 8;
-}
+/** CRC-16/MODBUS, low byte first (spec 2.2): append it, check it. */
+export { withModbusCrc as withCrc, modbusCrcOk as crcOk };
 
 /** @param {Uint8Array} f @param {number} o */
 export const u16 = (f, o) => ((f[o] << 8) | f[o + 1]) >>> 0;
@@ -65,31 +57,27 @@ export const u16 = (f, o) => ((f[o] << 8) | f[o + 1]) >>> 0;
  * @param {number} start
  * @param {number} count
  */
-export const encodeRead = (start, count) => withCrc([ADDRESS, FN.READ, start >> 8, start & 0xff, count >> 8, count & 0xff]);
+export const encodeRead = (start, count) => encodeReadRequest(ADDRESS, FN.READ, start, count);
 
 /**
  * Write one register (spec 2.1); the answer is an echo of the request.
  * @param {number} register
  * @param {number} value
  */
-export const encodeWrite = (register, value) => withCrc([ADDRESS, FN.WRITE, register >> 8, register & 0xff, (value >> 8) & 0xff, value & 0xff]);
+export const encodeWrite = (register, value) => encodeWriteSingle(ADDRESS, register, value);
 
 /**
  * Read response (device side: simulator and tests).
  * @param {ArrayLike<number>} registers
  */
-export function encodeReadResponse(registers) {
-  const bytes = [ADDRESS, FN.READ, (2 * registers.length) & 0xff];
-  for (let i = 0; i < registers.length; i++) bytes.push((registers[i] >> 8) & 0xff, registers[i] & 0xff);
-  return withCrc(bytes);
-}
+export const encodeReadResponse = (registers) => modbusReadResponse(ADDRESS, FN.READ, registers);
 
 /**
  * Exception response (device side), for example code 2 for an unknown register (spec 2.1).
  * @param {number} fn
  * @param {number} code
  */
-export const encodeException = (fn, code) => withCrc([ADDRESS, fn | 0x80, code]);
+export const encodeException = (fn, code) => modbusException(ADDRESS, fn, code);
 
 /**
  * Checksum of a key exchange frame: 16 bit sum of the type, length and data bytes, big endian
@@ -153,13 +141,13 @@ export function kexValid(f) {
 }
 
 /** @param {Uint8Array} f */
-const validResponse = (f) => (isKex(f) ? kexValid(f) : crcOk(f));
+const validResponse = (f) => (isKex(f) ? kexValid(f) : modbusCrcOk(f));
 
 /**
  * A complete Modbus response with a valid CRC (the plaintext of a data phase envelope, spec 4.6).
  * @param {Uint8Array} f
  */
-export const modbusResponseValid = (f) => f.length >= 5 && f[0] === ADDRESS && responseLength(f) === f.length && crcOk(f);
+export const modbusResponseValid = (f) => f.length >= 5 && f[0] === ADDRESS && responseLength(f) === f.length && modbusCrcOk(f);
 
 /**
  * Host side assembler: Modbus responses and the plaintext key exchange frames. Responses can be
@@ -198,7 +186,7 @@ export function createRequestAssembler({ onFrame, onDiscard }) {
       [ADDRESS, FN.WRITE],
     ],
     length: (buf) => (buf.length < 2 ? 0 : 8),
-    validate: crcOk,
+    validate: (f) => modbusCrcOk(f),
     maxLength: 8,
     staleMs: 1500,
     onFrame,
@@ -288,9 +276,6 @@ export function encodeText(text, count, { swapped = false } = {}) {
 // Protocol log
 // ---------------------------------------------------------------------------------------------
 
-/** @param {number} n */
-const hex4 = (n) => `0x${n.toString(16).toUpperCase().padStart(4, '0')}`;
-
 /**
  * Name and lazy decoder of a frame for the protocol log.
  * @param {Uint8Array} f
@@ -306,6 +291,6 @@ export function describe(f, dir) {
     if (dir === 'tx') return { name: `Read ${u16(f, 2)} x ${u16(f, 4)}`, decode: () => ({ start: u16(f, 2), count: u16(f, 4) }) };
     return { name: `Registers (${f[2] / 2})`, decode: () => registersOf(f) };
   }
-  if (fn === FN.WRITE) return { name: `${dir === 'tx' ? 'Write' : 'Written'} ${u16(f, 2)} = ${u16(f, 4)}`, decode: () => ({ register: hex4(u16(f, 2)), value: u16(f, 4) }) };
+  if (fn === FN.WRITE) return { name: `${dir === 'tx' ? 'Write' : 'Written'} ${u16(f, 2)} = ${u16(f, 4)}`, decode: () => ({ register: h4(u16(f, 2)), value: u16(f, 4) }) };
   return null;
 }

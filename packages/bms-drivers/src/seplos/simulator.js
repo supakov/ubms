@@ -1,6 +1,7 @@
 import { FrameAssembler } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
-import { every } from '../common/util.js';
+import { encodeException as exception } from '../common/modbus.js';
+import { serve } from '../common/sim.js';
 import {
   ASCII_VER,
   CID1,
@@ -169,11 +170,6 @@ function v2Events(bat) {
   return events;
 }
 
-/** @param {import('@ubms/transport').Link} link @param {SimBattery} bat @param {number} tickMs */
-function attachBattery(link, bat, tickMs) {
-  return tickMs > 0 ? every(() => bat.step(tickMs / 1000), tickMs) : () => {};
-}
-
 // ---------------------------------------------------------------------------------------------
 // V2 ASCII pack on RS485
 // ---------------------------------------------------------------------------------------------
@@ -258,8 +254,7 @@ export function createSeplosV2Simulator(link, { address = 0, ver = ASCII_VER, ti
   };
 
   const asm = createAsciiAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => asm.push(c));
-  const stopTick = attachBattery(link, bat, tickMs);
+  const stop = serve(link, asm, (dt) => bat.step(dt), tickMs);
   return {
     battery: bat,
     state,
@@ -267,10 +262,7 @@ export function createSeplosV2Simulator(link, { address = 0, ver = ASCII_VER, ti
     get block() {
       return block;
     },
-    stop() {
-      off();
-      stopTick();
-    },
+    stop,
   };
 }
 
@@ -375,18 +367,14 @@ export function createSeplosV2BleSimulator(link, { tickMs = 1000, battery, slave
   };
 
   const asm = createBleAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => asm.push(c));
-  const stopTick = attachBattery(link, bat, tickMs);
+  const stop = serve(link, asm, (dt) => bat.step(dt), tickMs);
   return {
     battery: bat,
     state,
     get block() {
       return block;
     },
-    stop() {
-      off();
-      stopTick();
-    },
+    stop,
   };
 }
 
@@ -602,9 +590,6 @@ export function createSeplosV3Simulator(
   /** @type {Record<string, () => number[]>} */
   const coilSource = { PIC: pic, SFA: () => [...sfa], EIC: eventBytes };
 
-  /** @param {number} address @param {number} fn @param {number} code */
-  const exception = (address, fn, code) => withCrc([address, fn | 0x80, code]);
-
   /** SCA command registers this simulator acts on (spec 8.3); all take 0x55AA or 0xAA55. */
   const SCA_COMMANDS = new Set([0x1510, 0x1511, 0x1515, 0x1518]);
 
@@ -713,8 +698,7 @@ export function createSeplosV3Simulator(
     },
     maxLength: 260,
   });
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => asm.push(c));
-  const stopTick = attachBattery(link, bat, tickMs);
+  const stop = serve(link, asm, (dt) => bat.step(dt), tickMs);
   return {
     battery: bat,
     state,
@@ -722,9 +706,6 @@ export function createSeplosV3Simulator(
     sfa,
     forced,
     faults,
-    stop() {
-      off();
-      stopTick();
-    },
+    stop,
   };
 }

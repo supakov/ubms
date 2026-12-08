@@ -1,5 +1,9 @@
-import { BaseDriver, alarm, msg } from '@ubms/bms-core';
+import { alarm, msg } from '@ubms/bms-core';
 import { FrameChannel, hex, sleep, slcanBitrateCommand, slcanCommand } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { clamp, errorText, h2, isTimeout, waitUntil } from '../common/util.js';
 import {
   CMD,
   DEFAULT_ADDRESS,
@@ -61,13 +65,6 @@ const NO_ANSWER = msg('No answer from the BMS. It may be asleep or out of range.
 const BAD_ANSWER = msg('The BMS sent an answer that could not be decoded');
 const IMPLAUSIBLE = msg('The BMS sent implausible data');
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
 /**
  * RS485 address from the connection options (1..255), or undefined.
  * @param {Record<string, any> | undefined} options
@@ -94,16 +91,16 @@ function sessionLost() {
 
 /**
  * @param {unknown} err
- * @param {BaseDriver} driver
+ * @param {ChannelDriver} driver
  */
 function pollError(err, driver) {
   if (isTimeout(err)) return new Error(NO_ANSWER);
   if (/** @type {any} */ (err)?.code === 'NO_SESSION') return /** @type {Error} */ (err);
   if (/** @type {any} */ (err)?.code === 'IMPLAUSIBLE') {
-    driver.log?.warn(`${driver.definition.id}: ${/** @type {any} */ (err).reason}`, { source: driver.definition.id });
+    driver.logWarn(`${driver.definition.id}: ${/** @type {any} */ (err).reason}`);
     return /** @type {Error} */ (err);
   }
-  driver.log?.warn(`${driver.definition.id}: ${errorText(err)}`, { source: driver.definition.id });
+  driver.logWarn(`${driver.definition.id}: ${errorText(err)}`);
   return new Error(BAD_ANSWER);
 }
 
@@ -111,10 +108,8 @@ function pollError(err, driver) {
 // AA 55 snapshot and device information
 // ---------------------------------------------------------------------------------------------
 
-const TEMP_LABELS = [msg('Temperature 1'), msg('Temperature 2'), msg('Temperature 3'), msg('Temperature 4'), msg('Temperature 5'), msg('Temperature 6'), msg('Temperature 7'), msg('Temperature 8')];
-
-/** @param {number} v */
-const hexByte = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
+/** Labels of the up to 8 probes of a 0x03 answer; a further probe has none. */
+const PROBE_LABELS = TEMP_LABELS.slice(0, 8);
 
 /**
  * Unified snapshot of an AA 55 poll (spec 6.1). Voltage and current are the system (bank) values
@@ -146,7 +141,7 @@ export function aa55Snapshot({ main, temps, cells, alarmBlock }) {
   const temperatures = [];
   if (temps) {
     const n = Math.min(main.tempCount, temps.temperatures.length);
-    for (let i = 0; i < n; i++) temperatures.push({ id: `t${i + 1}`, label: TEMP_LABELS[i], value: temps.temperatures[i], kind: 'cell' });
+    for (let i = 0; i < n; i++) temperatures.push({ id: `t${i + 1}`, label: PROBE_LABELS[i], value: temps.temperatures[i], kind: 'cell' });
   }
   temperatures.push({ id: 'mos', label: msg('MOSFET temperature'), value: main.mosTemp, kind: 'mos' });
   // -40 degC (raw 0) means no sensor (spec 6.1.1, 12).
@@ -159,7 +154,7 @@ export function aa55Snapshot({ main, temps, cells, alarmBlock }) {
   const mos = main.mosState & 0x03;
   if (mos === 0x03) s.switches = { charge: true, discharge: true };
   else if (mos === 0) s.switches = { charge: false, discharge: false };
-  extra.mosState = { label: msg('MOSFET state (raw)'), value: hexByte(main.mosState) };
+  extra.mosState = { label: msg('MOSFET state (raw)'), value: h2(main.mosState) };
 
   s.alarms = [];
   if (alarmBlock?.active) {
@@ -167,11 +162,11 @@ export function aa55Snapshot({ main, temps, cells, alarmBlock }) {
   }
 
   extra.systemStatus = { label: msg('System status code'), value: main.systemStatus, decimals: 0 };
-  extra.subState = { label: msg('Sub-state (raw)'), value: hexByte(main.subState) };
+  extra.subState = { label: msg('Sub-state (raw)'), value: h2(main.subState) };
   if (main.socAh !== main.soc) extra.socAh = { label: msg('Second SOC value'), value: main.socAh, unit: '%', decimals: 1 };
-  if (main.heatRequest) extra.heatRequest = { label: msg('Heating request (raw)'), value: hexByte(main.heatRequest) };
-  if (main.chargeRequest) extra.chargeRequest = { label: msg('Charge request (raw)'), value: hexByte(main.chargeRequest) };
-  if (main.statusByte) extra.statusByte = { label: msg('Status byte (raw)'), value: hexByte(main.statusByte) };
+  if (main.heatRequest) extra.heatRequest = { label: msg('Heating request (raw)'), value: h2(main.heatRequest) };
+  if (main.chargeRequest) extra.chargeRequest = { label: msg('Charge request (raw)'), value: h2(main.chargeRequest) };
+  if (main.statusByte) extra.statusByte = { label: msg('Status byte (raw)'), value: h2(main.statusByte) };
   if (main.boardNumber !== undefined) extra.boardNumber = { label: msg('Board number'), value: main.boardNumber, decimals: 0 };
   s.extra = extra;
   return s;
@@ -223,7 +218,7 @@ const PART_FRESH_MS = 15000;
  * Shared poll logic of the AA 55 drivers. Subclasses implement `exchange()`, which sends one read
  * command and returns the plaintext answer frame.
  */
-export class DeyeAa55Driver extends BaseDriver {
+export class DeyeAa55Driver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -275,7 +270,7 @@ export class DeyeAa55Driver extends BaseDriver {
     const problem = mainProblem(data);
     if (problem) throw implausible(`0x01 answer rejected: ${problem}`);
     const main = parseMain(data);
-    if (main.current === undefined) this.log?.warn(`Deye: pack current raw ${main.currentRaw} is outside ±1000 A with offset ${main.currentOffset}, not shown`, { source: this.definition.id });
+    if (main.current === undefined) this.logWarn(`Deye: pack current raw ${main.currentRaw} is outside ±1000 A with offset ${main.currentOffset}, not shown`);
     this.main = main;
     return main;
   }
@@ -285,7 +280,7 @@ export class DeyeAa55Driver extends BaseDriver {
     try {
       this.parts[key] = { value: parse(await this.read(command, { retries: 0 })), at: Date.now() };
     } catch (err) {
-      this.log?.warn(`Deye 0x0${command}: ${isTimeout(err) ? 'no answer' : errorText(err)}`, { source: this.definition.id });
+      this.logWarn(`Deye 0x0${command}: ${isTimeout(err) ? 'no answer' : errorText(err)}`);
     }
     const p = this.parts[key];
     return p && Date.now() - p.at <= PART_FRESH_MS ? p.value : null;
@@ -321,16 +316,11 @@ export class DeyeAa55Driver extends BaseDriver {
       try {
         await this.channel.exclusive(() => this.readMain());
       } catch (err) {
-        this.log?.warn(`Deye device information: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Deye device information: ${errorText(err)}`);
         return this.lastInfo;
       }
     }
     return this.publishInfo(aa55Info(/** @type {MainInfo} */ (this.main), { protocol: this.definition.protocol, serialNumber: this.serialNumber() }));
-  }
-
-  dispose() {
-    this.channel?.stop();
-    super.dispose();
   }
 }
 
@@ -360,8 +350,7 @@ export class DeyeRs485Driver extends DeyeAa55Driver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async exchange(command, { timeout = RS485_TIMEOUT, retries = 1 } = {}) {
-    const idle = Date.now() - this.lastIoAt;
-    if (idle < RS485_GAP_MS) await sleep(RS485_GAP_MS - idle);
+    await waitUntil(this.lastIoAt + RS485_GAP_MS);
     const req = encodeRequest(command, this.address);
     const d = describeAa55(req);
     try {
@@ -386,14 +375,14 @@ export class DeyeRs485Driver extends DeyeAa55Driver {
       try {
         main = await this.readMain({ timeout: RS485_TIMEOUT, retries: 1 });
       } catch (err) {
-        if (/** @type {any} */ (err)?.code === 'IMPLAUSIBLE') this.log?.event(`Deye RS485: ${/** @type {any} */ (err).reason}`, { source: this.definition.id });
+        if (/** @type {any} */ (err)?.code === 'IMPLAUSIBLE') this.logEvent(`Deye RS485: ${/** @type {any} */ (err).reason}`);
         return null;
       }
       let confidence = main.softwareVersion.startsWith('LVESS') ? 0.95 : 0.8;
       try {
         const cells = parseCells(await this.read(CMD.CELLS, { timeout: RS485_TIMEOUT, retries: 0 })).cellVoltages.slice(0, main.cellCount);
         if (!cells.every((v) => v >= 1 && v <= 5)) {
-          this.log?.event('Deye RS485: cell voltages outside 1..5 V in the 0x04 answer', { source: this.definition.id });
+          this.logEvent('Deye RS485: cell voltages outside 1..5 V in the 0x04 answer');
           confidence = Math.min(confidence, 0.8);
         }
       } catch {
@@ -441,7 +430,7 @@ export class DeyeBleDriver extends DeyeAa55Driver {
    */
   async beforeMain() {
     if (this.key && this.mainTimeouts < SESSION_RENEW_AFTER) return;
-    this.log?.event(`Deye BLE: ${this.key ? `no answer to ${this.mainTimeouts} polls` : 'no session key'}, renewing the session (new handshake)`, { source: this.definition.id });
+    this.logEvent(`Deye BLE: ${this.key ? `no answer to ${this.mainTimeouts} polls` : 'no session key'}, renewing the session (new handshake)`);
     if (!(await this.handshake(this.answerTimeout))) throw sessionLost();
     this.mainTimeouts = 0;
     await sleep(BLE_SESSION_PAUSE_MS);
@@ -477,7 +466,7 @@ export class DeyeBleDriver extends DeyeAa55Driver {
     const h = /** @type {import('./protocol.js').HandshakeMessage} */ (parseHandshake(answer));
     const expected = hex(cipherBlock(key, randomStr));
     if (h.block !== expected) {
-      this.log?.warn(`Deye BLE: the cipher block does not match the name "${this.deviceName}" (got ${h.block}, expected ${expected})`, { source: this.definition.id });
+      this.logWarn(`Deye BLE: the cipher block does not match the name "${this.deviceName}" (got ${h.block}, expected ${expected})`);
       return false;
     }
     await this.link.write(encodeResult(1), { name: 'Deye handshake result', decode: () => ({ status: 1 }) });
@@ -513,7 +502,7 @@ export class DeyeBleDriver extends DeyeAa55Driver {
       try {
         if (!(await this.handshake(per))) return null;
       } catch (err) {
-        if (!isTimeout(err)) this.log?.warn(`Deye BLE handshake: ${errorText(err)}`, { source: this.definition.id });
+        if (!isTimeout(err)) this.logWarn(`Deye BLE handshake: ${errorText(err)}`);
         return null;
       }
       let confidence = 0.9;
@@ -524,7 +513,7 @@ export class DeyeBleDriver extends DeyeAa55Driver {
         main = await this.readMain({ timeout: per, retries: 0 });
         confidence = 0.98;
       } catch (err) {
-        this.log?.warn(`Deye BLE: first encrypted read: ${/** @type {any} */ (err)?.reason ?? errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Deye BLE: first encrypted read: ${/** @type {any} */ (err)?.reason ?? errorText(err)}`);
       }
       this.setVariant(VARIANT.BLE);
       /** @type {Partial<DeviceInfo>} */
@@ -552,7 +541,7 @@ const COMMAND_TIMEOUT = 500;
 /** The frames of one bank cycle come back to back; this much silence ends the burst. */
 const SETTLE_QUIET_MS = 150;
 
-export class DeyeCanDriver extends BaseDriver {
+export class DeyeCanDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -593,7 +582,7 @@ export class DeyeCanDriver extends BaseDriver {
     const before = this.state.profile;
     this.state.ingest(m.frame);
     if (this.state.profile && this.state.profile !== before) {
-      this.log?.event(`Deye CAN: ${this.state.profile === 'victron' ? 'victronCAN' : 'Deye native'} profile`, { source: this.definition.id });
+      this.logEvent(`Deye CAN: ${this.state.profile === 'victron' ? 'victronCAN' : 'Deye native'} profile`);
     }
     this.onUpdate?.();
   }
@@ -647,7 +636,7 @@ export class DeyeCanDriver extends BaseDriver {
       }
       if ((await this.#command(slcanBitrateCommand(PCS_BITRATE), 'S6')) !== 'ok') return 'the adapter refused the bit rate command S6 (BEL)';
       if (!(await this.#openChannel('L'))) return null;
-      this.log?.event('Deye CAN: the adapter refused listen only mode (L), opening it in normal mode', { source: this.definition.id });
+      this.logEvent('Deye CAN: the adapter refused listen only mode (L), opening it in normal mode');
       return await this.#openChannel('O');
     } catch (err) {
       return isTimeout(err) ? 'no SLCAN reply (not an SLCAN adapter, an adapter that does not answer commands such as the stock CANable firmware, or wrong state)' : errorText(err);
@@ -715,7 +704,7 @@ export class DeyeCanDriver extends BaseDriver {
   async probe(_opts) {
     const problem = await this.channel.exclusive(() => this.#open());
     if (problem) {
-      this.log?.event(`Deye CAN: ${problem}`, { source: this.definition.id });
+      this.logEvent(`Deye CAN: ${problem}`);
       return null;
     }
     const started = Date.now();
@@ -725,21 +714,21 @@ export class DeyeCanDriver extends BaseDriver {
       if (this.state.frames === 0) {
         const reopen = await this.channel.exclusive(() => this.#reopenNormal());
         if (reopen) {
-          this.log?.event(`Deye CAN: ${reopen}`, { source: this.definition.id });
+          this.logEvent(`Deye CAN: ${reopen}`);
           this.#closeNow();
           return null;
         }
-        this.log?.event('Deye CAN: no frames in listen only mode, the adapter now acknowledges (normal mode, lone battery)', { source: this.definition.id });
+        this.logEvent('Deye CAN: no frames in listen only mode, the adapter now acknowledges (normal mode, lone battery)');
       } else {
-        this.log?.event('Deye CAN: listen only mode (another node acknowledges the frames)', { source: this.definition.id });
+        this.logEvent('Deye CAN: listen only mode (another node acknowledges the frames)');
       }
       d = await this.#listen(Math.max(0, this.listenMs - (Date.now() - started)));
       if (this.disposed) return null;
     } else if (this.mode === 'listen') {
-      this.log?.event('Deye CAN: listen only mode (another node acknowledges the frames)', { source: this.definition.id });
+      this.logEvent('Deye CAN: listen only mode (another node acknowledges the frames)');
     }
     if (!d) {
-      this.log?.event(`Deye CAN: ${this.state.detectionProblem()}`, { source: this.definition.id });
+      this.logEvent(`Deye CAN: ${this.state.detectionProblem()}`);
       await this.#close();
       return null;
     }
@@ -764,11 +753,11 @@ export class DeyeCanDriver extends BaseDriver {
         this.normalFallback = true;
         const problem = await this.channel.exclusive(() => this.#reopenNormal());
         if (!problem) {
-          this.log?.event('Deye CAN: no frames in listen only mode, the adapter now acknowledges (normal mode)', { source: this.definition.id });
+          this.logEvent('Deye CAN: no frames in listen only mode, the adapter now acknowledges (normal mode)');
           this.startedAt = Date.now();
           return;
         }
-        this.log?.warn(`Deye CAN: ${problem}`, { source: this.definition.id });
+        this.logWarn(`Deye CAN: ${problem}`);
         this.#closeNow();
       }
       throw new Error(msg('No CAN frames from the battery for several seconds'));
@@ -805,7 +794,6 @@ export class DeyeCanDriver extends BaseDriver {
       this.mode = null;
       this.#closeNow();
     }
-    this.channel.stop();
     super.dispose();
   }
 }
@@ -826,7 +814,7 @@ export const deyeRs485Definition = {
   ),
   links: {
     serial: {
-      profiles: [{ id: 'deye-rs485-9600', label: 'RS485 9600 8N1', baudRate: 9600, dataBits: /** @type {const} */ (8), stopBits: /** @type {const} */ (1), parity: /** @type {const} */ ('none') }],
+      profiles: [serialProfile('deye-rs485-9600', 'RS485 9600 8N1', 9600)],
       // Reading while the inverter talks RS485 to the pack is covered by no source (spec 4.1, 12).
       note: msg(
         'USB to RS485 adapter on the PCS port at 9600 baud: pin 1 or 8 is B, pin 2 or 7 is A (CAN is on pins 4 and 5). Never connect the port to another device with a straight patch cable. Use the RS485 pins only when the inverter talks to the battery over CAN; with the inverter on RS485, ubms would share the bus with it.',
@@ -848,20 +836,10 @@ export const deyeBleDefinition = {
   description: msg('Deye SE-F series batteries with built-in Bluetooth (names BAT and the serial number): read only live data through the encrypted session of the Deye Cloud app.'),
   links: {
     ble: {
-      profiles: [
-        {
-          id: 'deye-fff1',
-          label: 'FFF1 (FFF2)',
-          service: 0xfff1,
-          notify: 0xfff2,
-          write: 0xfff2,
-          writeMode: /** @type {const} */ ('prefer-without-response'),
-          // Each GATT write must carry one whole message (the battery decrypts every write on its
-          // own, spec 3.2); the longest is 32 bytes, so never split. Needs an ATT MTU of at least 35,
-          // which the browser and the OS negotiate (unverified for every platform).
-          chunkSize: 64,
-        },
-      ],
+      // Each GATT write must carry one whole message (the battery decrypts every write on its own,
+      // spec 3.2); the longest is 32 bytes, so never split (chunk size 64). Needs an ATT MTU of at
+      // least 35, which the browser and the OS negotiate (unverified for every platform).
+      profiles: [gattProfile('deye-fff1', 'FFF1 (FFF2)', [0xfff1, 0xfff2, 0xfff2], 'prefer-without-response', 64)],
       namePrefixes: ['BAT'],
       namePatterns: [BLE_NAME_PATTERN],
       // Whether the battery advertises FFF1 is not documented: request access, do not filter on it.
@@ -888,7 +866,7 @@ export const deyeCanDefinition = {
     serial: {
       // 115200 is ignored by USB CDC adapters such as the CANable and is the usual default of
       // serial SLCAN adapters (general practice, unverified for clones; spec 11.4).
-      profiles: [{ id: 'deye-can-slcan', label: 'SLCAN, CAN 500 kbit/s', baudRate: 115200, dataBits: /** @type {const} */ (8), stopBits: /** @type {const} */ (1), parity: /** @type {const} */ ('none') }],
+      profiles: [serialProfile('deye-can-slcan', 'SLCAN, CAN 500 kbit/s', 115200)],
       // Explicit selection only (spec 11.4): the probe writes SLCAN commands, which an RS485 BMS
       // receives as noise, and the binary probes of other families could make an SLCAN adapter
       // open the channel and transmit a frame onto the battery bus.

@@ -1,6 +1,9 @@
-import { BaseDriver, alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, hex, sleep } from '@ubms/transport';
+import { alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
+import { FrameChannel, hex } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
 import { keyMaterial } from '../common/key-files.js';
+import { gattProfile } from '../common/links.js';
+import { asNoAnswer, clamp, compact, confirmWrite, errorText, isTimeout, orNoAnswer, within } from '../common/util.js';
 import { BluettiCipher, createSessionAssembler } from './encryption.js';
 import { LOCAL_AES_KEY, PRIVATE_KEY_L1, PUBLIC_KEY_K2 } from './keys.js';
 import { CAPACITY_WH, NAME_PATTERN, NAME_PREFIXES, boolRegister, layoutOf, modelFromName, switchesOf } from './models.js';
@@ -98,15 +101,6 @@ const OPTIONAL_FAILURES = 3;
 /** Input power above which voltage and current must agree with it to be shown (W). */
 const CHECK_POWER = 20;
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-/** @param {number | undefined} v @param {number} lo @param {number} hi */
-const within = (v, lo, hi) => (v !== undefined && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
-
 class ModbusException extends Error {
   /** @param {number} code */
   constructor(code) {
@@ -174,14 +168,12 @@ function checkedVI(power, voltage, current) {
  * @returns {Omit<BmsSnapshot, 'timestamp'>}
  */
 export function bluettiSnapshot(v, { model = null } = {}) {
-  /** @param {PowerPort} p */
-  const clean = (p) => /** @type {PowerPort} */ (Object.fromEntries(Object.entries(p).filter(([, x]) => x !== undefined)));
   /** @type {PowerPort[]} */
   const ports = [
-    clean({ id: 'ac_in', label: AC_INPUT, direction: 'in', power: v.acIn, ...checkedVI(v.acIn, v.acInVoltage, v.acInCurrent) }),
-    clean({ id: 'solar_in', label: DC_INPUT, direction: 'in', power: v.dcIn, ...checkedVI(v.dcIn, v.dcInVoltage, v.dcInCurrent) }),
-    clean({ id: 'ac_out', label: AC_OUTPUT, direction: 'out', power: v.acOut, voltage: within(v.acOutVoltage, 90, 260), on: v.acOn ?? v.acSet }),
-    clean({ id: 'dc_out', label: DC_OUTPUT, direction: 'out', power: v.dcOut, on: v.dcOn ?? v.dcSet }),
+    compact({ id: 'ac_in', label: AC_INPUT, direction: 'in', power: v.acIn, ...checkedVI(v.acIn, v.acInVoltage, v.acInCurrent) }),
+    compact({ id: 'solar_in', label: DC_INPUT, direction: 'in', power: v.dcIn, ...checkedVI(v.dcIn, v.dcInVoltage, v.dcInCurrent) }),
+    compact({ id: 'ac_out', label: AC_OUTPUT, direction: 'out', power: v.acOut, voltage: within(v.acOutVoltage, 90, 260), on: v.acOn ?? v.acSet }),
+    compact({ id: 'dc_out', label: DC_OUTPUT, direction: 'out', power: v.dcOut, on: v.dcOn ?? v.dcSet }),
   ];
   /** @type {Omit<BmsSnapshot, 'timestamp'>} */
   const snap = { ports, alarms: [] };
@@ -313,7 +305,7 @@ export function pollPlan(layout, switches) {
   ];
 }
 
-export class BluettiDriver extends BaseDriver {
+export class BluettiDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -343,7 +335,7 @@ export class BluettiDriver extends BaseDriver {
         this.log?.event('BLUETTI: the unit sent an encryption challenge (spec 4.5)');
       }
       if (this.cipher.ready) {
-        this.log?.warn('BLUETTI: the unit started a new handshake, the encrypted session is closed', { source: this.definition.id });
+        this.logWarn('BLUETTI: the unit started a new handshake, the encrypted session is closed');
         this.cipher.reset();
       }
       this.challenge = f;
@@ -371,10 +363,6 @@ export class BluettiDriver extends BaseDriver {
   get capabilities() {
     const writable = !!(this.switchMap.ac?.writable || this.switchMap.dc?.writable);
     return { settings: this.layout !== null, writeSettings: writable, streaming: false, pollIntervalMs: 3000, minPollIntervalMs: 2000 };
-  }
-
-  getSettingsSchema() {
-    return this.schema;
   }
 
   /**
@@ -522,12 +510,12 @@ export class BluettiDriver extends BaseDriver {
       try {
         await this.#handshake();
       } catch (err) {
-        this.log?.warn(`BLUETTI: the encrypted handshake failed: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`BLUETTI: the encrypted handshake failed: ${errorText(err)}`);
         return this.#encryptedUnit();
       }
       const found = await this.#detectLayout(perTry);
       if (found) return found;
-      this.log?.warn('BLUETTI: the encrypted session is open, but no known device type was read', { source: this.definition.id });
+      this.logWarn('BLUETTI: the encrypted session is open, but no known device type was read');
       return this.#encryptedUnit();
     });
   }
@@ -551,7 +539,7 @@ export class BluettiDriver extends BaseDriver {
       } catch (err) {
         if (err instanceof ChallengeSeen) return null;
         if (isTimeout(err) || err instanceof ModbusException) continue;
-        this.log?.warn(`BLUETTI probe: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`BLUETTI probe: ${errorText(err)}`);
         return false;
       }
       const text = decodeText(regs, { swapped: layout === 2 });
@@ -584,7 +572,7 @@ export class BluettiDriver extends BaseDriver {
         await this.#ensureSession();
       } catch (err) {
         // Without a new challenge there was no new attempt: nothing new to log.
-        if (errorText(err) !== NO_SESSION) this.log?.warn(`BLUETTI: ${errorText(err)}`, { source: this.definition.id });
+        if (errorText(err) !== NO_SESSION) this.logWarn(`BLUETTI: ${errorText(err)}`);
         return { alarms: [alarm('bluetti.no_session', { severity: 'warning', label: NO_SESSION, source: 'ubms: encrypted handshake (spec 4.5)' })] };
       }
       if (!this.layout) {
@@ -600,10 +588,7 @@ export class BluettiDriver extends BaseDriver {
           step.apply(await this.#read(step.start, step.count, { retries: step.optional ? 0 : 1 }), v);
           this.optionalFailures.delete(step.start);
         } catch (err) {
-          if (!step.optional) {
-            if (isTimeout(err)) throw new Error(NO_ANSWER);
-            throw err;
-          }
+          if (!step.optional) throw asNoAnswer(err, NO_ANSWER);
           const n = (this.optionalFailures.get(step.start) ?? 0) + 1;
           this.optionalFailures.set(step.start, n);
           // A refused register is not there on this model; a read that never answers is dropped
@@ -670,8 +655,7 @@ export class BluettiDriver extends BaseDriver {
           const on = (sw.isOn ?? boolRegister)((await this.#read(sw.register, 1, { retries: 1 }))[0]);
           if (on !== undefined) out[id] = on;
         } catch (err) {
-          if (isTimeout(err)) throw new Error(NO_ANSWER);
-          if (!(err instanceof ModbusException)) throw err;
+          if (!(err instanceof ModbusException)) throw asNoAnswer(err, NO_ANSWER);
         }
       }
       return out;
@@ -685,9 +669,7 @@ export class BluettiDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || typeof f.meta?.register !== 'number') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => typeof x.meta?.register !== 'number');
     if (typeof value !== 'boolean') throw new Error(msg('Invalid value'));
     const register = /** @type {number} */ (f.meta.register);
     const sw = id === 'switch.ac_output' ? this.switchMap.ac : this.switchMap.dc;
@@ -696,43 +678,34 @@ export class BluettiDriver extends BaseDriver {
     await this.channel.exclusive(async () => {
       await this.#ensureSession();
       const bytes = encodeWrite(register, raw);
-      /** @type {Uint8Array} */
-      let echo;
-      try {
-        // Encrypted units take the same write in a data phase envelope (spec 4.10).
-        echo = await this.#request(bytes, {
+      // Encrypted units take the same write in a data phase envelope (spec 4.10).
+      const echo = await orNoAnswer(
+        this.#request(bytes, {
           match: (r) => (r[1] === FN.WRITE && u16(r, 2) === register) || (isException(r) && (r[1] & 0x7f) === FN.WRITE),
           timeout: TIMEOUT_MS,
-        });
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+        }),
+        NO_ANSWER,
+      );
       if (isException(echo)) throw new Error(REFUSED);
-      if (!echo.every((b, i) => b === bytes[i])) this.log?.warn(`BLUETTI: the echo of the write to ${register} differs from the request`, { source: this.definition.id });
-      /** @type {boolean | undefined} */
-      let now;
-      for (let i = 0; i < READBACK_TRIES; i++) {
-        await sleep(i === 0 ? WRITE_SETTLE_MS : READBACK_PAUSE_MS);
-        try {
-          now = isOn((await this.#read(register, 1))[0]);
-        } catch (err) {
-          if (!isTimeout(err)) throw err;
-          continue;
-        }
-        if (now === value) {
-          if (this.values) this.values[id === 'switch.ac_output' ? 'acSet' : 'dcSet'] = value;
-          return;
-        }
+      if (!echo.every((b, i) => b === bytes[i])) this.logWarn(`BLUETTI: the echo of the write to ${register} differs from the request`);
+      const { ok, now } = await confirmWrite({
+        tries: READBACK_TRIES,
+        settleMs: WRITE_SETTLE_MS,
+        pauseMs: READBACK_PAUSE_MS,
+        read: async () => isOn((await this.#read(register, 1))[0]),
+        expected: value,
+      });
+      if (ok) {
+        if (this.values) this.values[id === 'switch.ac_output' ? 'acSet' : 'dcSet'] = value;
+        return;
       }
-      this.log?.warn(`BLUETTI: wrote ${raw} to ${register}, the read-back shows ${now}`, { source: this.definition.id });
+      this.logWarn(`BLUETTI: wrote ${raw} to ${register}, the read-back shows ${now}`);
       throw new Error(NOT_APPLIED);
     });
   }
 
   dispose() {
     this.offFrame?.();
-    this.channel.stop();
     super.dispose();
   }
 }
@@ -749,15 +722,7 @@ export class BluettiDriver extends BaseDriver {
  * (spec 1.3); the browser turns them into long writes.
  * The layout is the one of the JBD and KS modules: detection tells them apart by the frames.
  */
-export const BLUETTI_BLE_PROFILE = Object.freeze({
-  id: 'bluetti-ff00',
-  label: 'FF00 (FF01/FF02)',
-  service: 0xff00,
-  notify: 0xff01,
-  write: 0xff02,
-  writeMode: /** @type {const} */ ('auto'),
-  chunkSize: 512,
-});
+export const BLUETTI_BLE_PROFILE = gattProfile('bluetti-ff00', 'FF00 (FF01/FF02)', [0xff00, 0xff01, 0xff02], 'auto', 512);
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const bluettiDefinition = {

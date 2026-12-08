@@ -1,5 +1,6 @@
-import { SEVERITY_ORDER, alarm, msg } from '@ubms/bms-core';
+import { alarm, msg } from '@ubms/bms-core';
 import { SlcanDecoder, formatSlcanFrame, hex, i16le, parseSlcanLine, u16le, u32le } from '@ubms/transport';
+import { mostSevere, r as round } from '../common/util.js';
 import { batteryTypeText } from './protocol.js';
 
 /**
@@ -100,9 +101,6 @@ export function packOf(id) {
   }
   return null;
 }
-
-/** @param {number} v @param {number} d */
-const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 
 /**
  * ASCII text of bytes, NUL and trailing spaces removed; null when a byte is not printable.
@@ -409,8 +407,8 @@ export const FAULT_TABLES = [
  * @returns {AlarmState[]}
  */
 export function faultAlarms(list) {
-  /** @type {Map<string, AlarmState>} */
-  const out = new Map();
+  /** @type {AlarmState[]} */
+  const all = [];
   for (const { origin, tables } of list) {
     tables.forEach((byte, t) => {
       for (let bit = 0; bit < 8; bit++) {
@@ -418,13 +416,11 @@ export function faultAlarms(list) {
         const def = FAULT_TABLES[t]?.[bit];
         if (!def) continue;
         const source = `${origin} table ${t + 1} bit ${bit}${def.note ? ` (${def.note})` : ''}`;
-        const next = alarm(def.id, { severity: def.severity, label: DEYE_ALARM_LABELS[/** @type {keyof typeof DEYE_ALARM_LABELS} */ (def.id)], source });
-        const prev = out.get(def.id);
-        if (!prev || SEVERITY_ORDER[/** @type {keyof typeof SEVERITY_ORDER} */ (next.severity ?? 'warning')] < SEVERITY_ORDER[/** @type {keyof typeof SEVERITY_ORDER} */ (prev.severity ?? 'warning')]) out.set(def.id, next);
+        all.push(alarm(def.id, { severity: def.severity, label: DEYE_ALARM_LABELS[/** @type {keyof typeof DEYE_ALARM_LABELS} */ (def.id)], source }));
       }
     });
   }
-  return [...out.values()];
+  return mostSevere(all);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { SETTINGS, buildSchema, field, msg, relation } from '@ubms/bms-core';
+import { allOf, packWarning } from '../common/validators.js';
 import { BYTE_PARAMS, EVENT_BITS, INT_PARAMS } from './protocol-v2.js';
 import { SFA_BITS, SPA_REGISTERS } from './protocol-v3.js';
 
@@ -335,34 +336,6 @@ function thresholdMessage(side, kind) {
   return side === 'below' ? msg('The alarm must be above its recovery value') : msg('The alarm must be below its recovery value');
 }
 
-/** @param {...((values: Record<string, any>) => string | null)} checks first failing check wins */
-function all(...checks) {
-  if (checks.length === 1) return checks[0];
-  return (/** @type {Record<string, any>} */ values) => {
-    for (const c of checks) {
-      const e = c(values);
-      if (e) return e;
-    }
-    return null;
-  };
-}
-
-/**
- * Pack limit against cell limit times cell count (as in the JBD family): a non-blocking warning
- * when they differ by more than one cell step.
- * @param {string} packId
- * @param {string} cellId
- */
-function packWarning(packId, cellId) {
-  return (/** @type {Record<string, any>} */ values) => {
-    const pack = values[packId];
-    const cell = values[cellId];
-    const n = values['system.cell_count'];
-    if (![pack, cell, n].every(Number.isFinite) || n < 1) return null;
-    return Math.abs(pack - cell * n) > cell ? msg('The pack limit does not match the cell limit times the cell count') : null;
-  };
-}
-
 /** Firmware V1.43l limits the remaining capacity to the full capacity on every SPA write ([SO] `Reg_WriteWords`). */
 const CAPACITY_CLAMP = msg('The BMS limits the remaining capacity to the full charge capacity');
 
@@ -398,7 +371,7 @@ function addRelations(fields) {
     else pair(alarm, '>', prot, msg('The alarm must be above the protection value'), msg('The protection must be below the alarm value'));
   }
   for (const [a, op, b, onA, onB] of ORDER_PAIRS) pair(a, op, b, onA, onB);
-  for (const [id, list] of checks) /** @type {SettingField} */ (byId.get(id)).validate = all(...list);
+  for (const [id, list] of checks) /** @type {SettingField} */ (byId.get(id)).validate = allOf(...list);
   // Non-blocking checks.
   for (const [packId, cellId] of [
     ['pack.ovp', 'cell.ovp'],

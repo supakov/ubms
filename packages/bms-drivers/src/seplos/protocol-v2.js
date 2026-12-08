@@ -1,5 +1,6 @@
 import { FrameAssembler, hex, i16be, u16be } from '@ubms/transport';
 import { alarm, msg } from '@ubms/bms-core';
+import { r as rnd } from '../common/util.js';
 
 /**
  * Seplos BMS 1.0 / 2.0 ("V2") protocols, docs/protocols/seplos.md:
@@ -74,12 +75,6 @@ export const KELVIN = 2731;
 export const tempFromRaw = (raw) => Math.round(raw - KELVIN) / 10;
 /** @param {number} c degrees C */
 export const tempToRaw = (c) => Math.round(c * 10) + KELVIN;
-
-/** @param {number} v @param {number} d */
-const rnd = (v, d) => {
-  const f = 10 ** d;
-  return Math.round(v * f) / f;
-};
 
 /** Latin-1 text of a byte range, untrimmed (padding kept, NUL removed). @param {ArrayLike<number>} b @param {number} o @param {number} n */
 export function rawText(b, o, n) {

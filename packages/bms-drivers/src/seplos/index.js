@@ -33,7 +33,6 @@ export {
   SEPLOS_VENDOR,
   VARIANT,
   V2_BLE_NAME,
-  V3_NAME_PATTERNS,
   plausiblePia,
   plausibleSingle,
   plausibleTelemetry,

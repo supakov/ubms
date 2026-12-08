@@ -1,4 +1,4 @@
-import { every } from '../common/util.js';
+import { replier, serve } from '../common/sim.js';
 import { CMD, createAssembler, encodeFrame, parseFrame } from './protocol.js';
 
 /**
@@ -118,16 +118,7 @@ export function createMarstekSimulator(link, opts = {}) {
 
   const INFO = 'type=HMG-50,id=0123456789abcdef,mac=00a0b0c0d0e0,dev_ver=158,bms_ver=215,fc_ver=202409090159,inv_ver=113';
 
-  /** @param {Uint8Array} bytes */
-  const reply = (bytes) => {
-    const send = () => {
-      if (link.isOpen) link.write(bytes).catch(() => {});
-    };
-    if (answerDelayMs > 0) {
-      const timer = setTimeout(send, answerDelayMs);
-      /** @type {any} */ (timer).unref?.();
-    } else send();
-  };
+  const reply = replier(link, answerDelayMs);
 
   /** @param {Uint8Array} f */
   const handle = (f) => {
@@ -152,18 +143,8 @@ export function createMarstekSimulator(link, opts = {}) {
     reply(encodeFrame(cmd, payload));
   };
 
-  const assembler = createAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => assembler.push(c));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
+  const stop = serve(link, createAssembler({ onFrame: handle }), step, stepMs);
   step(0);
 
-  return {
-    state,
-    received,
-    step,
-    stop() {
-      stopTimer();
-      off();
-    },
-  };
+  return { state, received, step, stop };
 }

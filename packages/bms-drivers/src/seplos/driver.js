@@ -1,5 +1,9 @@
-import { BaseDriver, fieldMap, msg } from '@ubms/bms-core';
+import { fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { asNoAnswer, clamp, errorText, isSerialLink, isTimeout } from '../common/util.js';
 import {
   ASCII_CMD,
   ASCII_VER,
@@ -96,20 +100,11 @@ export const VARIANT = Object.freeze({ V2_ASCII: 'SEPLOS_V2_ASCII', V2_BLE: 'SEP
 /** V2 Bluetooth names: BP and the two digit DIP address (spec 2.1, 11.1). */
 export const V2_BLE_NAME = /^BP\d{2}$/;
 /** V3 Bluetooth names (spec 11.1). 'ST' is matched by aiobmsble but too generic to use. */
-export const V3_NAME_PATTERNS = Object.freeze([/^SP\d{2}B/, /^SP1\d{2}B/, /^XZH/, /^CSY/]);
+const V3_NAME_PATTERNS = Object.freeze([/^SP\d{2}B/, /^SP1\d{2}B/, /^XZH/, /^CSY/]);
 
 const NO_ANSWER = msg('No answer from the BMS. It may be asleep or out of range.');
 
 const BAD_ANSWER = msg('The BMS sent an answer that could not be decoded');
-
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {any} link */
-const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
  * RS485 address from the connection options, or undefined when none was given.
@@ -124,13 +119,13 @@ function addressOption(options) {
  * Error of a poll: a lost answer, a refusal of the BMS, or an answer that does not decode (the
  * details go to the log).
  * @param {unknown} err
- * @param {BaseDriver} driver
+ * @param {ChannelDriver} driver
  */
 function pollError(err, driver) {
   if (isTimeout(err)) return new Error(NO_ANSWER);
   const code = /** @type {any} */ (err)?.code;
   if (code === 'DEVICE' || code === 'MODBUS') return /** @type {Error} */ (err);
-  driver.log?.warn(`${driver.definition.id}: ${errorText(err)}`, { source: driver.definition.id });
+  driver.logWarn(`${driver.definition.id}: ${errorText(err)}`);
   return new Error(BAD_ANSWER);
 }
 
@@ -144,7 +139,8 @@ class DeviceError extends Error {
   }
 }
 
-const TEMP_LABELS = [msg('Temperature 1'), msg('Temperature 2'), msg('Temperature 3'), msg('Temperature 4'), msg('Temperature 5'), msg('Temperature 6')];
+/** Labels of the up to 6 cell sensors; a further one is shown as `T<n>` (V2). */
+const SENSOR_LABELS = TEMP_LABELS.slice(0, 6);
 
 /**
  * Temperatures of a V2 answer: N - 2 cell sensors, then ambient, then power (MOSFET) (spec 6.1.1).
@@ -156,7 +152,7 @@ function v2Temperatures(temps) {
   return temps.map((value, j) => {
     if (n >= 2 && j === n - 2) return { id: 'ambient', label: msg('Ambient temperature'), value, kind: /** @type {const} */ ('ambient') };
     if (n >= 2 && j === n - 1) return { id: 'mos', label: msg('MOSFET temperature'), value, kind: /** @type {const} */ ('mos') };
-    return { id: `t${j + 1}`, label: TEMP_LABELS[j] ?? `T${j + 1}`, value, kind: /** @type {const} */ ('cell') };
+    return { id: `t${j + 1}`, label: SENSOR_LABELS[j] ?? `T${j + 1}`, value, kind: /** @type {const} */ ('cell') };
   });
 }
 
@@ -269,7 +265,7 @@ export function v3Snapshot({ pia, pib, pic, cellCount, ntcCount, ratedAh, eia })
   }
   const ntc = ntcCount !== undefined && ntcCount >= 0 && ntcCount <= 4 ? ntcCount : 4;
   /** @type {TemperatureReading[]} */
-  const temperatures = pib.cellTemps.slice(0, ntc).map((value, j) => ({ id: `t${j + 1}`, label: TEMP_LABELS[j], value, kind: /** @type {const} */ ('cell') }));
+  const temperatures = pib.cellTemps.slice(0, ntc).map((value, j) => ({ id: `t${j + 1}`, label: SENSOR_LABELS[j], value, kind: /** @type {const} */ ('cell') }));
   temperatures.push(
     { id: 'ambient', label: msg('Ambient temperature'), value: pib.ambientTemp, kind: 'ambient' },
     { id: 'mos', label: msg('MOSFET temperature'), value: pib.powerTemp, kind: 'mos' },
@@ -350,7 +346,7 @@ export function plausibleTelemetry(t, lenid) {
 /** Timeouts of the V2 ASCII requests (spec 4.1): 500 ms per the document, 1.5 s for the long answers at 9600. */
 const ASCII_TIMEOUT = 1500;
 
-export class SeplosV2AsciiDriver extends BaseDriver {
+export class SeplosV2AsciiDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -377,10 +373,6 @@ export class SeplosV2AsciiDriver extends BaseDriver {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 1500, minPollIntervalMs: 1000 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   /**
    * One request and its answer (only inside `channel.exclusive`). The answer must come from this
    * address with VER 0x20 and CID1 0x46; a return code other than 0 throws.
@@ -405,7 +397,7 @@ export class SeplosV2AsciiDriver extends BaseDriver {
       });
       const p = /** @type {import('./protocol-v2.js').AsciiFrame} */ (parseAscii(frame));
       if (p.cid2 !== RTN.OK) {
-        this.log?.warn(`Seplos V2: command 0x${cid2.toString(16).toUpperCase()} answered ${RTN_NAMES[/** @type {keyof typeof RTN_NAMES} */ (p.cid2)] ?? p.cid2}`, { source: this.definition.id });
+        this.logWarn(`Seplos V2: command 0x${cid2.toString(16).toUpperCase()} answered ${RTN_NAMES[/** @type {keyof typeof RTN_NAMES} */ (p.cid2)] ?? p.cid2}`);
         throw new DeviceError(p.cid2 === RTN.DATA_INVALID ? msg('The BMS rejected the value') : msg('The BMS rejected the request'), p.cid2);
       }
       return p;
@@ -437,7 +429,7 @@ export class SeplosV2AsciiDriver extends BaseDriver {
         const telemetry = parseTelemetry(t.info);
         if (!telemetryLayout(telemetry, t.lenid)) return null;
         if (plausibleTelemetry(telemetry, t.lenid)) confidence = 0.95;
-        else this.log?.warn('Seplos V2: 0x42 has the Seplos layout but implausible values (cell or SOC out of range): lower confidence', { source: this.definition.id });
+        else this.logWarn('Seplos V2: 0x42 has the Seplos layout but implausible values (cell or SOC out of range): lower confidence');
       } catch (err) {
         if (!isTimeout(err)) return null;
       }
@@ -459,7 +451,7 @@ export class SeplosV2AsciiDriver extends BaseDriver {
         try {
           a = parseAlarmInfo((await this.#request(ASCII_CMD.ALARMS)).info);
         } catch (err) {
-          this.log?.warn(`Seplos V2 alarms: ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`Seplos V2 alarms: ${errorText(err)}`);
         }
         return v2AsciiSnapshot(t, a);
       } catch (err) {
@@ -482,7 +474,7 @@ export class SeplosV2AsciiDriver extends BaseDriver {
         this.protocolVersion = `${f.ver >> 4}.${f.ver & 15}`;
         out.extra.protocolVersion = { label: msg('Protocol version'), value: this.protocolVersion };
       } catch (err) {
-        this.log?.warn(`Seplos V2 device information: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V2 device information: ${errorText(err)}`);
       }
       return out;
     });
@@ -510,8 +502,7 @@ export class SeplosV2AsciiDriver extends BaseDriver {
         const block = await this.#readBlock();
         return decodeV2Settings(block, /** @type {SettingsSchema} */ (this.schema));
       } catch (err) {
-        if (isTimeout(err)) throw new Error(msg('The BMS did not answer the settings requests'));
-        throw err;
+        throw asNoAnswer(err, msg('The BMS did not answer the settings requests'));
       }
     });
   }
@@ -523,9 +514,7 @@ export class SeplosV2AsciiDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = fieldMap(this.schema).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action', fieldMap(this.schema));
     await this.channel.exclusive(async () => {
       const block = await this.#readBlock();
       if (!block.standard) throw new Error(msg('This value is read only'));
@@ -534,10 +523,6 @@ export class SeplosV2AsciiDriver extends BaseDriver {
     });
   }
 
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 /**
@@ -575,7 +560,7 @@ export function plausibleSingle(d) {
   return d.cellCount >= 1 && d.cellCount <= 24 && d.tempCount >= 1 && d.tempCount <= 8 && d.eventCount === 8 && (d.soc === undefined || d.soc <= 100);
 }
 
-export class SeplosV2BleDriver extends BaseDriver {
+export class SeplosV2BleDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -597,10 +582,6 @@ export class SeplosV2BleDriver extends BaseDriver {
   /** @returns {import('@ubms/bms-core/driver').DriverCapabilities} */
   get capabilities() {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
-  }
-
-  getSettingsSchema() {
-    return this.schema;
   }
 
   /**
@@ -627,7 +608,7 @@ export class SeplosV2BleDriver extends BaseDriver {
     });
     const p = /** @type {import('./protocol-v2.js').BleFrame} */ (parseBleFrame(frame));
     if (p.b4 !== RTN.OK) {
-      this.log?.warn(`Seplos V2 BLE: command 0x${cid.toString(16).toUpperCase()} answered ${RTN_NAMES[/** @type {keyof typeof RTN_NAMES} */ (p.b4)] ?? p.b4}`, { source: this.definition.id });
+      this.logWarn(`Seplos V2 BLE: command 0x${cid.toString(16).toUpperCase()} answered ${RTN_NAMES[/** @type {keyof typeof RTN_NAMES} */ (p.b4)] ?? p.b4}`);
       throw new DeviceError(msg('The BMS rejected the request'), p.b4);
     }
     return p;
@@ -685,7 +666,7 @@ export class SeplosV2BleDriver extends BaseDriver {
           try {
             this.bank = parseBleParallel((await this.#request(BLE_CMD.PARALLEL, { retries: 0 })).data);
           } catch (err) {
-            this.log?.warn(`Seplos V2 BLE parallel data: ${errorText(err)}`, { source: this.definition.id });
+            this.logWarn(`Seplos V2 BLE parallel data: ${errorText(err)}`);
           }
         }
         return v2BleSnapshot(d, this.slaves > 0 ? this.bank : null, this.slaves > 0 ? this.slaves + 1 : undefined);
@@ -715,7 +696,7 @@ export class SeplosV2BleDriver extends BaseDriver {
         if (d.slaves > 0) extra.packCount = { label: msg('Packs in the bank'), value: d.slaves + 1, decimals: 0 };
         out.extra = extra;
       } catch (err) {
-        this.log?.warn(`Seplos V2 BLE manufacturer information: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V2 BLE manufacturer information: ${errorText(err)}`);
       }
       return out;
     });
@@ -742,8 +723,7 @@ export class SeplosV2BleDriver extends BaseDriver {
       try {
         return decodeV2Settings(await this.#readBlock(), /** @type {SettingsSchema} */ (this.schema));
       } catch (err) {
-        if (isTimeout(err)) throw new Error(msg('The BMS did not answer the settings requests'));
-        throw err;
+        throw asNoAnswer(err, msg('The BMS did not answer the settings requests'));
       }
     });
   }
@@ -755,9 +735,7 @@ export class SeplosV2BleDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = fieldMap(this.schema).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action', fieldMap(this.schema));
     await this.channel.exclusive(async () => {
       const block = await this.#readBlock();
       if (!block.standard) throw new Error(msg('This value is read only'));
@@ -770,10 +748,6 @@ export class SeplosV2BleDriver extends BaseDriver {
     });
   }
 
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -802,7 +776,7 @@ class ModbusException extends Error {
  */
 export const plausiblePia = (p) => p.voltage >= 5 && p.voltage <= 70 && p.avgCellVoltage >= 1.5 && p.avgCellVoltage <= 4.5 && p.soc <= 100 && p.soh <= 100;
 
-export class SeplosV3Driver extends BaseDriver {
+export class SeplosV3Driver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -865,10 +839,6 @@ export class SeplosV3Driver extends BaseDriver {
     return this.serial ? this.address : ADDRESS.PC;
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   /**
    * Read registers or coils (only inside `channel.exclusive`). Exceptions throw ModbusException.
    * Firmware V1.43l answers a request with a bad CRC with exception 0x03 ([SO]
@@ -907,7 +877,7 @@ export class SeplosV3Driver extends BaseDriver {
         decode: d?.decode,
       });
       if (frame[1] & 0x80) {
-        this.log?.warn(`Seplos V3: exception ${frame[2]} for 0x${start.toString(16).toUpperCase()} at address ${address}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3: exception ${frame[2]} for 0x${start.toString(16).toUpperCase()} at address ${address}`);
         throw new ModbusException(frame[2]);
       }
       return frame.slice(3, frame.length - 2);
@@ -937,7 +907,7 @@ export class SeplosV3Driver extends BaseDriver {
       decode: d?.decode,
     });
     if (frame[1] & 0x80) {
-      this.log?.warn(`Seplos V3: write to 0x${start.toString(16).toUpperCase()} refused with exception ${frame[2]}`, { source: this.definition.id });
+      this.logWarn(`Seplos V3: write to 0x${start.toString(16).toUpperCase()} refused with exception ${frame[2]}`);
       throw new ModbusException(frame[2]);
     }
     if (((frame[2] << 8) | frame[3]) !== start) throw new Error(msg('The BMS did not confirm the written value'));
@@ -992,12 +962,12 @@ export class SeplosV3Driver extends BaseDriver {
       try {
         this.#setVia(parseVia(await this.#read(this.address, BLOCK.VIA)));
       } catch (err) {
-        this.log?.warn(`Seplos V3 version information: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 version information: ${errorText(err)}`);
       }
       try {
         this.#setSpa(await this.#readSpa());
       } catch (err) {
-        this.log?.warn(`Seplos V3 parameters: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 parameters: ${errorText(err)}`);
       }
       if (this.rating === undefined) this.#warnScale();
       if (this.address === ADDRESS.MASTER) await this.#readEia();
@@ -1016,7 +986,7 @@ export class SeplosV3Driver extends BaseDriver {
       return eia;
     } catch (err) {
       if (/** @type {any} */ (err)?.code === 'MODBUS') this.packCount = 1;
-      this.log?.warn(`Seplos V3 bank summary: ${errorText(err)}`, { source: this.definition.id });
+      this.logWarn(`Seplos V3 bank summary: ${errorText(err)}`);
       return null;
     }
   }
@@ -1027,7 +997,7 @@ export class SeplosV3Driver extends BaseDriver {
     const { rating, scale } = currentScaleFromName(via.deviceName);
     this.rating = rating;
     if (rating === undefined) this.#warnScale();
-    else if (scale !== this.currentScale) this.log?.event(`Seplos V3: ${rating} A board, current in ${scale} A steps`, { source: this.definition.id });
+    else if (scale !== this.currentScale) this.logEvent(`Seplos V3: ${rating} A board, current in ${scale} A steps`);
     this.currentScale = scale;
   }
 
@@ -1035,7 +1005,7 @@ export class SeplosV3Driver extends BaseDriver {
   #warnScale() {
     if (this.scaleWarned) return;
     this.scaleWarned = true;
-    this.log?.warn('Seplos V3: board rating not found in the device name, current unit 0.01 A assumed (unverified)', { source: this.definition.id });
+    this.logWarn('Seplos V3: board rating not found in the device name, current unit 0.01 A assumed (unverified)');
   }
 
   /** @param {Map<number, number>} spa */
@@ -1072,7 +1042,7 @@ export class SeplosV3Driver extends BaseDriver {
           pic = parsePic(await this.#read(this.address, BLOCK.PIC));
         } catch (err) {
           if (isTimeout(err)) throw err;
-          this.log?.warn(`Seplos V3 status bits: ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`Seplos V3 status bits: ${errorText(err)}`);
         }
         // Bank summary on every poll in a bank; while the bank size is unknown (EIA lost at the
         // start), on every EIA_RETRY_EVERY-th poll.
@@ -1095,7 +1065,7 @@ export class SeplosV3Driver extends BaseDriver {
       try {
         this.#setVia(parseVia(await this.#read(this.address, BLOCK.VIA)));
       } catch (err) {
-        this.log?.warn(`Seplos V3 version information: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 version information: ${errorText(err)}`);
       }
       /** @type {Record<string, ExtraValue>} */
       const extra = {};
@@ -1107,7 +1077,7 @@ export class SeplosV3Driver extends BaseDriver {
         extra.inverterProtocol = { label: msg('Inverter protocol'), value: pct.protocolName || INVERTER_PROTOCOLS[pct.protocol] || String(pct.protocol) };
         if (pct.inverterName) extra.inverter = { label: msg('Inverter'), value: pct.inverterName };
       } catch (err) {
-        this.log?.warn(`Seplos V3 inverter information: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 inverter information: ${errorText(err)}`);
       }
       try {
         // Answered only while history recording (SFA 0x1430 bit 4) is on (spec 5.3).
@@ -1143,19 +1113,19 @@ export class SeplosV3Driver extends BaseDriver {
         this.#setSpa(spa);
         answered++;
       } catch (err) {
-        this.log?.warn(`Seplos V3 parameters (SPA): ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 parameters (SPA): ${errorText(err)}`);
       }
       try {
         sfa = [...(await this.#read(this.settingsAddress, BLOCK.SFA))];
         answered++;
       } catch (err) {
-        this.log?.warn(`Seplos V3 function switches (SFA): ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 function switches (SFA): ${errorText(err)}`);
       }
       try {
         fet = parsePic(await this.#read(this.address, BLOCK.PIC)).state.fet;
         answered++;
       } catch (err) {
-        this.log?.warn(`Seplos V3 status bits: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Seplos V3 status bits: ${errorText(err)}`);
       }
       if (!answered) throw new Error(msg('The BMS did not answer the settings requests'));
       return decodeV3Settings(this.schema, { spa, sfa, fet }, (reg, raw) => spaValue(/** @type {any} */ (SPA_BY_REG.get(reg)), raw));
@@ -1167,9 +1137,7 @@ export class SeplosV3Driver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = fieldMap(this.schema).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action' || !this.writable) throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action' || !this.writable, fieldMap(this.schema));
     const m = f.meta ?? {};
     await this.channel.exclusive(async () => {
       if (m.kind === 'spa') return this.#writeSpa(m.reg, Number(value));
@@ -1285,7 +1253,7 @@ export class SeplosV3Driver extends BaseDriver {
         } catch (err) {
           // The BMS resets 100 ms after the answer; a lost answer is expected sometimes.
           if (!isTimeout(err)) throw err;
-          this.log?.event('Seplos V3: no answer to the restart command, the BMS may be restarting', { source: this.definition.id });
+          this.logEvent('Seplos V3: no answer to the restart command, the BMS may be restarting');
         }
         return;
       }
@@ -1293,10 +1261,6 @@ export class SeplosV3Driver extends BaseDriver {
     });
   }
 
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1304,14 +1268,7 @@ export class SeplosV3Driver extends BaseDriver {
 // ---------------------------------------------------------------------------------------------
 
 /** 19200 8N1 (spec 2.2). */
-const serial19200 = (/** @type {string} */ id) => ({
-  id,
-  label: 'RS485 19200 8N1',
-  baudRate: 19200,
-  dataBits: /** @type {const} */ (8),
-  stopBits: /** @type {const} */ (1),
-  parity: /** @type {const} */ ('none'),
-});
+const serial19200 = (/** @type {string} */ id) => serialProfile(id, 'RS485 19200 8N1', 19200);
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const seplosV3Definition = {
@@ -1325,17 +1282,7 @@ export const seplosV3Definition = {
     ble: {
       // Bluetooth module (spec 2.1): FFF1 notify, FFF2 write without response, as syssi and
       // aiobmsble do. The same service is used by Daly modules; the probe decides.
-      profiles: [
-        {
-          id: 'seplos-v3-fff0',
-          label: 'FFF0 (FFF1/FFF2)',
-          service: 0xfff0,
-          notify: 0xfff1,
-          write: 0xfff2,
-          writeMode: /** @type {const} */ ('prefer-without-response'),
-          chunkSize: 20,
-        },
-      ],
+      profiles: [gattProfile('seplos-v3-fff0', 'FFF0 (FFF1/FFF2)', [0xfff0, 0xfff1, 0xfff2], 'prefer-without-response')],
       // 'SP' plus a digit (SP05B..., SP57B-A...); the ranking patterns are stricter.
       namePrefixes: ['SP0', 'SP1', 'SP2', 'SP3', 'SP4', 'SP5', 'SP6', 'SP7', 'SP8', 'SP9', 'XZH', 'CSY'],
       namePatterns: [...V3_NAME_PATTERNS],
@@ -1363,17 +1310,7 @@ export const seplosV2BleDefinition = {
     ble: {
       // FF01 notify, FF02 write with response as the official app does (spec 2.1). Daly uses the
       // same layout as its fallback profile.
-      profiles: [
-        {
-          id: 'seplos-v2-ff00',
-          label: 'FF00 (FF01/FF02)',
-          service: 0xff00,
-          notify: 0xff01,
-          write: 0xff02,
-          writeMode: /** @type {const} */ ('auto'),
-          chunkSize: 20,
-        },
-      ],
+      profiles: [gattProfile('seplos-v2-ff00', 'FF00 (FF01/FF02)', [0xff00, 0xff01, 0xff02], 'auto')],
       namePrefixes: ['BP0', 'BP1'],
       namePatterns: [V2_BLE_NAME],
     },
@@ -1393,7 +1330,7 @@ export const seplosV2Definition = {
   links: {
     serial: {
       // 19200 on the RS485 ports of the 48 V packs, 9600 per the V2.0 document (spec 2.2).
-      profiles: [serial19200('seplos-v2-19200'), { ...serial19200('seplos-v2-9600'), label: 'RS485 / RS232 9600 8N1', baudRate: 9600 }],
+      profiles: [serial19200('seplos-v2-19200'), serialProfile('seplos-v2-9600', 'RS485 / RS232 9600 8N1', 9600)],
       note: msg('RS485 (RJ45 pins 1 and 8 B, 2 and 7 A, 3 and 6 ground) or RS232. The pack answers its DIP switch address, 0 unless set in the options.'),
     },
   },

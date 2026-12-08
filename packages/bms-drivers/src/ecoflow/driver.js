@@ -1,7 +1,9 @@
-import { BaseDriver, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
+import { buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
 import { EcoflowCipher, authToken } from './crypto.js';
+import { ChannelDriver } from '../common/channel-driver.js';
 import { keyMaterial } from '../common/key-files.js';
+import { errorText, isTimeout } from '../common/util.js';
 import { ecoflowKeyTable } from './key-table.js';
 import { isUnsupportedSerial, modelFromSerial, normaliseSerial, NAME_PREFIXES } from './models.js';
 import { ENVELOPE, createAssembler, describe, describePacket, encodeEnvelope, encodePacket, envelopePayload, isEnvelope, parsePacket } from './protocol.js';
@@ -68,9 +70,6 @@ const TIME_SYNC_INTERVAL_MS = 30000;
 
 /** Random bytes for the key exchange; the session protects nothing (spec 3), so Math.random is enough. @param {number} n */
 const randomBytes = (n) => Uint8Array.from({ length: n }, () => Math.floor(Math.random() * 256));
-
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
 
 /**
  * Settings of one model: the switches and limits its commands are known for (spec 6), plus the
@@ -161,7 +160,7 @@ function statusValue(kind, v) {
   return undefined;
 }
 
-export class EcoflowDriver extends BaseDriver {
+export class EcoflowDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -243,7 +242,7 @@ export class EcoflowDriver extends BaseDriver {
     }
     if (isEnvelope(f)) {
       const d = describePacket(pk);
-      this.log?.event(`EcoFlow ${d.name}`, { source: this.definition.id });
+      this.logEvent(`EcoFlow ${d.name}`);
     }
     for (const w of [...this.packetWaiters]) w(pk);
     this.#handle(pk);
@@ -324,13 +323,13 @@ export class EcoflowDriver extends BaseDriver {
           name: 'Key exchange: public key',
         });
       } catch (err) {
-        if (!isTimeout(err)) this.log?.warn(`EcoFlow probe: ${err instanceof Error ? err.message : err}`, { source: this.definition.id });
+        if (!isTimeout(err)) this.logWarn(`EcoFlow probe: ${errorText(err)}`);
         return null;
       }
       try {
         cipher.acceptPeerKey(envelopePayload(reply).subarray(3, 43));
       } catch (err) {
-        this.log?.warn(`EcoFlow probe: ${err instanceof Error ? err.message : err}`, { source: this.definition.id });
+        this.logWarn(`EcoFlow probe: ${errorText(err)}`);
         return null;
       }
       this.cipher = cipher;
@@ -352,9 +351,9 @@ export class EcoflowDriver extends BaseDriver {
       });
       cipher.acceptKeyInfo(envelopePayload(reply).subarray(1), this.keyTable);
       this.sessionReady = true;
-      this.log?.event('EcoFlow: session key established', { source: this.definition.id });
+      this.logEvent('EcoFlow: session key established');
     } catch (err) {
-      this.log?.warn(`EcoFlow: session key: ${err instanceof Error ? err.message : err}`, { source: this.definition.id });
+      this.logWarn(`EcoFlow: session key: ${errorText(err)}`);
     }
   }
 
@@ -404,12 +403,12 @@ export class EcoflowDriver extends BaseDriver {
     const code = p.cmdSet === 0x35 ? p.payload[0] ?? 0 : 0;
     if (code !== 0) {
       this.authError = AUTH_ERRORS[code] ?? msg('The power station refused the login.');
-      this.log?.warn(`EcoFlow: login refused, code ${code}`, { source: this.definition.id });
+      this.logWarn(`EcoFlow: login refused, code ${code}`);
       throw new Error(this.authError);
     }
     this.authed = true;
     this.publishInfo({ model: m.model, serialNumber: this.serial });
-    this.log?.event(`EcoFlow: logged in (${m.model})`, { source: this.definition.id });
+    this.logEvent(`EcoFlow: logged in (${m.model})`);
   }
 
   /** Answer the device's time request (spec 3.9), at most every 30 s. */
@@ -429,7 +428,7 @@ export class EcoflowDriver extends BaseDriver {
         await this.#send(encodePacket({ version: 0x03, dst: 0x35, cmdSet: 0x01, cmdId: 0x53, payload: rtc }), 'Time check');
       });
     } catch (err) {
-      this.log?.debug(`EcoFlow: time answer: ${err instanceof Error ? err.message : err}`, { source: this.definition.id });
+      this.log?.debug(`EcoFlow: time answer: ${errorText(err)}`, { source: this.definition.id });
     }
   }
 
@@ -514,9 +513,7 @@ export class EcoflowDriver extends BaseDriver {
     }
     const m = this.modelInfo;
     if (!this.authed || !m) throw new Error(this.#blocker() ?? NOT_LOGGED_IN);
-    const f = fieldMap(this.getSettingsSchema()).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly) throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, undefined, fieldMap(this.getSettingsSchema()));
     const kind = /** @type {string} */ (f.meta.kind);
     const want = f.type === 'boolean' ? !!value : Math.round(Number(value));
     const packets = commandPackets(m, kind, want);
@@ -529,7 +526,7 @@ export class EcoflowDriver extends BaseDriver {
       const now = statusValue(kind, this.#values());
       if (now === want) return;
     }
-    this.log?.warn(`EcoFlow: ${id} = ${want} not confirmed by the status`, { source: this.definition.id });
+    this.logWarn(`EcoFlow: ${id} = ${want} not confirmed by the status`);
     throw new Error(NOT_APPLIED);
   }
 
@@ -539,7 +536,6 @@ export class EcoflowDriver extends BaseDriver {
 
   dispose() {
     this.offFrame?.();
-    this.channel.stop();
     super.dispose();
   }
 }

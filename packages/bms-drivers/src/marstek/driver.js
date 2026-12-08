@@ -1,5 +1,8 @@
-import { BaseDriver, alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, sleep } from '@ubms/transport';
+import { alarm, buildSchema, field, fieldMap, msg } from '@ubms/bms-core';
+import { FrameChannel } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { gattProfile } from '../common/links.js';
+import { confirmWrite, errorText, isTimeout, orNoAnswer, round1 } from '../common/util.js';
 import {
   CMD,
   createAssembler,
@@ -58,12 +61,6 @@ const MODELS = [
   { name: 'MST_VNSA', type: 'VNSA', model: 'Venus A' },
   { name: 'MST_VNSD', type: 'VNSD', model: 'Venus D' },
 ];
-
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-
-/** @param {number | undefined} v */
-const round1 = (v) => (v === undefined ? undefined : Math.round(v * 10) / 10);
 
 /**
  * Model name from the advertised name or the device info type, or undefined.
@@ -216,10 +213,10 @@ export function marstekSnapshot(rt, bms) {
     if (current !== undefined && flow !== undefined && Math.abs(flow) >= 20) current = Math.sign(flow) * Math.abs(current);
     if (current !== undefined && Math.abs(current) < 500) snap.current = current;
     if (rt?.batteryPower !== undefined) snap.power = rt.batteryPower;
-    else if (snap.voltage !== undefined && snap.current !== undefined) snap.power = Math.round(snap.voltage * snap.current * 10) / 10;
+    else if (snap.voltage !== undefined && snap.current !== undefined) snap.power = round1(snap.voltage * snap.current);
     const nominalV = bms.cells.length ? bms.cells.length * NOMINAL_CELL_V : undefined;
-    if (nominalV && bms.designWh) snap.capacityNominal = Math.round((bms.designWh / nominalV) * 10) / 10;
-    if (nominalV && rt?.remainingWh !== undefined) snap.capacityRemaining = Math.round((rt.remainingWh / nominalV) * 10) / 10;
+    if (nominalV && bms.designWh) snap.capacityNominal = round1(bms.designWh / nominalV);
+    if (nominalV && rt?.remainingWh !== undefined) snap.capacityRemaining = round1(rt.remainingWh / nominalV);
     /** @type {TemperatureReading[]} */
     const temps = [];
     if (bms.temperature !== undefined) temps.push({ id: 'battery', label: msg('Battery'), value: bms.temperature, kind: 'cell' });
@@ -253,7 +250,7 @@ export function marstekSnapshot(rt, bms) {
   return snap;
 }
 
-export class MarstekDriver extends BaseDriver {
+export class MarstekDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -318,7 +315,7 @@ export class MarstekDriver extends BaseDriver {
       try {
         rt = await this.#readRuntime({ timeout: Math.max(800, Math.min(timeout, TIMEOUT_MS)) });
       } catch (err) {
-        if (!isTimeout(err)) this.log?.warn(`Marstek probe: ${err instanceof Error ? err.message : err}`, { source: this.definition.id });
+        if (!isTimeout(err)) this.logWarn(`Marstek probe: ${errorText(err)}`);
         return null;
       }
       if (rt.layout === 'unknown' || rt.soc === undefined || rt.soc > 100) {
@@ -333,12 +330,7 @@ export class MarstekDriver extends BaseDriver {
 
   async poll() {
     const snap = await this.channel.exclusive(async () => {
-      try {
-        await this.#readRuntime({ retries: 1 });
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+      await orNoAnswer(this.#readRuntime({ retries: 1 }), NO_ANSWER);
       try {
         this.bms = decodeBms((await this.#request(encodeBmsRequest(), { retries: 1 })).payload);
       } catch (err) {
@@ -379,14 +371,7 @@ export class MarstekDriver extends BaseDriver {
   }
 
   async readSettings() {
-    const rt = await this.channel.exclusive(async () => {
-      try {
-        return await this.#readRuntime({ retries: 1 });
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
-    });
+    const rt = await this.channel.exclusive(() => orNoAnswer(this.#readRuntime({ retries: 1 }), NO_ANSWER));
     /** @type {Record<string, any>} */
     const out = {};
     for (const f of fieldMap(this.getSettingsSchema()).values()) {
@@ -402,9 +387,7 @@ export class MarstekDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = fieldMap(this.getSettingsSchema()).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly) throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, undefined, fieldMap(this.getSettingsSchema()));
     const kind = /** @type {string} */ (f.meta.kind);
     const want = f.type === 'boolean' ? !!value : Math.round(Number(value));
     if (typeof want === 'number' && (!Number.isFinite(want) || want < (f.min ?? 0) || want > (f.max ?? 0xffff))) throw new Error(msg('Invalid value'));
@@ -417,26 +400,16 @@ export class MarstekDriver extends BaseDriver {
       } catch (err) {
         if (!isTimeout(err)) throw err;
       }
-      /** @type {any} */
-      let now;
-      for (let i = 0; i < READBACK_TRIES; i++) {
-        await sleep(WRITE_SETTLE_MS);
-        try {
-          now = settingValue(kind, await this.#readRuntime());
-        } catch (err) {
-          if (!isTimeout(err)) throw err;
-          continue;
-        }
-        if (now === want) return;
-      }
-      this.log?.warn(`Marstek: ${id} = ${want} not confirmed, the runtime info shows ${now}`, { source: this.definition.id });
+      const { ok, now } = await confirmWrite({
+        tries: READBACK_TRIES,
+        settleMs: WRITE_SETTLE_MS,
+        read: async () => settingValue(kind, await this.#readRuntime()),
+        expected: want,
+      });
+      if (ok) return;
+      this.logWarn(`Marstek: ${id} = ${want} not confirmed, the runtime info shows ${now}`);
       throw new Error(NOT_APPLIED);
     });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
@@ -448,15 +421,7 @@ export class MarstekDriver extends BaseDriver {
  * GATT profile (spec 2): service FF00 with write FF01 and notify FF02. JBD, KS and BLUETTI use the
  * same service with the two characteristics the other way round.
  */
-export const MARSTEK_BLE_PROFILE = Object.freeze({
-  id: 'marstek-ff00',
-  label: 'FF00 (FF02/FF01)',
-  service: 0xff00,
-  notify: 0xff02,
-  write: 0xff01,
-  writeMode: /** @type {const} */ ('auto'),
-  chunkSize: 20,
-});
+export const MARSTEK_BLE_PROFILE = gattProfile('marstek-ff00', 'FF00 (FF02/FF01)', [0xff00, 0xff02, 0xff01], 'auto');
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const marstekDefinition = {

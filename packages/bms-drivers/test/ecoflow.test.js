@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash } from 'node:crypto';
-import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep } from '@ubms/transport';
+import { ProtocolLog, hex } from '@ubms/transport';
 import { BmsSession, DriverRegistry, fieldMap } from '@ubms/bms-core';
 import {
   DEMO_SERIAL,
@@ -25,21 +25,10 @@ import { isUnsupportedSerial, modelFromSerial } from '../src/ecoflow/models.js';
 import { mergeDisplay, mergeHeartbeat, stationSnapshot, valuesFromDisplay, valuesFromHeartbeats } from '../src/ecoflow/status.js';
 import { drivers, installKeyFiles, setKeyMaterial } from '../src/index.js';
 import { ecoflowKeyTable } from '../src/ecoflow/key-table.js';
+import { bytes, fakeBleHandle, linkSession, waitFor } from './helpers.js';
 
 /** Lower case hex, like the vectors. @param {ArrayLike<number>} b */
 const hx = (b) => hex(Uint8Array.from(b)).toLowerCase();
-/** @param {string} s */
-const bytes = (s) => fromHex(s.replace(/\s+/g, ''));
-
-/** @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 6000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
 
 /**
  * Handshake vectors of docs/protocols/ecoflow.md section 8.2: synthetic keys, computed with
@@ -298,26 +287,13 @@ test('models: serial prefixes, families and unsupported devices (spec 2.4)', () 
  * Session on a direct link to a simulator.
  * @param {{ options?: Record<string, any>, sim?: Parameters<typeof createEcoflowSimulator>[1] }} [opts]
  */
-async function connected({ options, sim: simOpts = {} } = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(ecoflowDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createEcoflowSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  const opts = options ?? { [SERIAL_FIELD]: DEMO_SERIAL, [USER_ID_FIELD]: DEMO_USER_ID, ecoflowKeyTable: demoKeyTable() };
-  await session.connect({ kind: 'link', link: host, selection: 'ecoflow-ble', options: opts });
-  return {
-    session,
-    sim,
-    snapshots,
-    async close() {
-      await session.disconnect();
-      sim.stop();
-    },
-  };
+function connected({ options, sim: simOpts = {} } = {}) {
+  return linkSession({
+    drivers: ecoflowDrivers,
+    selection: 'ecoflow-ble',
+    options: options ?? { [SERIAL_FIELD]: DEMO_SERIAL, [USER_ID_FIELD]: DEMO_USER_ID, ecoflowKeyTable: demoKeyTable() },
+    attach: (device) => createEcoflowSimulator(device, { stepMs: 0, answerDelayMs: 5, ...simOpts }),
+  });
 }
 
 test('session: key exchange, login, status, settings and confirmed commands', async () => {
@@ -451,35 +427,18 @@ test('session: an unsupported model is named as such', async () => {
 test('detection: service 0001 leads to the EcoFlow driver', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 500 });
-  /** @type {any[]} */
-  const sims = [];
-  const handle = {
+  const handle = fakeBleHandle(log, {
     name: 'EF-R3P',
-    connected: false,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return [ECOFLOW_BLE_PROFILES[0].service, 0x1800].map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ chunkSize?: number }} profile */
-    async openChannel(profile) {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: Math.min(profile.chunkSize ?? 20, 244) });
-      await host.open();
-      await device.open();
-      sims.push(createEcoflowSimulator(device, { stepMs: 0, answerDelayMs: 5 }));
-      return host;
-    },
-  };
+    services: [/** @type {any} */ (ECOFLOW_BLE_PROFILES[0].service), 0x1800],
+    chunk: (p) => Math.min(p.chunkSize ?? 20, 244),
+    attach: (device) => createEcoflowSimulator(device, { stepMs: 0, answerDelayMs: 5 }),
+  });
   await session.connect({ kind: 'ble', handle, selection: 'auto' });
   try {
     assert.equal(session.definition?.id, 'ecoflow-ble');
   } finally {
     await session.disconnect();
-    sims.forEach((s) => s.stop());
+    handle.sims.forEach((s) => s.stop());
   }
 });
 

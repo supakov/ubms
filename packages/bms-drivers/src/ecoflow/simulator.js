@@ -1,3 +1,4 @@
+import { replier } from '../common/sim.js';
 import { every } from '../common/util.js';
 import { EcoflowCipher, KEY_TABLE_SIZE, authToken } from './crypto.js';
 import { ENVELOPE, createAssembler, encodeEnvelope, encodePacket, envelopePayload, isEnvelope, parsePacket } from './protocol.js';
@@ -92,16 +93,7 @@ export function createEcoflowSimulator(link, opts = {}) {
     state.soc = Math.max(0, Math.min(state.chargeLimit, state.soc + ((o.battery * dt) / 3600 / state.capacityWh) * 100));
   };
 
-  /** @param {Uint8Array} bytes */
-  const reply = (bytes) => {
-    const send = () => {
-      if (link.isOpen) link.write(bytes).catch(() => {});
-    };
-    if (answerDelayMs > 0) {
-      const timer = setTimeout(send, answerDelayMs);
-      /** @type {any} */ (timer).unref?.();
-    } else send();
-  };
+  const reply = replier(link, answerDelayMs);
 
   /** @param {Uint8Array} packet */
   const sendPacket = (packet) => {

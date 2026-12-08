@@ -1,5 +1,6 @@
 import { SimBattery } from '../common/sim-battery.js';
-import { every, r } from '../common/util.js';
+import { extremes, replier, serve } from '../common/sim.js';
+import { r } from '../common/util.js';
 import {
   BAL_CMD,
   BAL_DEFAULT_ADDRESS,
@@ -80,15 +81,10 @@ export function createJkBalancerRs485Simulator(link, opts = {}) {
 
   /** @param {number[]} cells */
   const updateIndexes = (cells) => {
-    let min = 0;
-    let max = 0;
-    cells.forEach((v, i) => {
-      if (v < cells[min]) min = i;
-      if (v > cells[max]) max = i;
-    });
-    state.minIndex = min;
-    state.maxIndex = max;
-    return cells.length ? cells[max] - cells[min] : 0;
+    const e = extremes(cells);
+    state.minIndex = e.minIndex;
+    state.maxIndex = e.maxIndex;
+    return cells.length ? e.max - e.min : 0;
   };
 
   /** Advance the simulation. @param {number} dt seconds */
@@ -118,8 +114,7 @@ export function createJkBalancerRs485Simulator(link, opts = {}) {
   const status = () => {
     const cells = configuredCells();
     const sum = cells.reduce((a, b) => a + b, 0);
-    const max = Math.max(...cells);
-    const min = Math.min(...cells);
+    const { min, max } = extremes(cells);
     state.statusAnswers++;
     return encodeBalancerStatus({
       address,
@@ -141,16 +136,7 @@ export function createJkBalancerRs485Simulator(link, opts = {}) {
     });
   };
 
-  /** @param {Uint8Array} bytes */
-  const reply = (bytes) => {
-    const send = () => {
-      if (link.isOpen) link.write(bytes).catch(() => {});
-    };
-    if (answerDelayMs > 0) {
-      const t = setTimeout(send, answerDelayMs);
-      /** @type {any} */ (t).unref?.();
-    } else send();
-  };
+  const reply = replier(link, answerDelayMs);
 
   /**
    * Apply a write when the value is in range and answer with the value in effect (spec 6.6).
@@ -186,9 +172,6 @@ export function createJkBalancerRs485Simulator(link, opts = {}) {
   };
 
   updateIndexes(configuredCells());
-  const assembler = createBalancerRequestAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
 
   return {
     battery: sim,
@@ -196,9 +179,6 @@ export function createJkBalancerRs485Simulator(link, opts = {}) {
     received,
     /** Advance the simulation by dt seconds (tests without the timer). */
     step,
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop: serve(link, createBalancerRequestAssembler({ onFrame: handle }), step, stepMs),
   };
 }

@@ -86,14 +86,8 @@ export class DriverRegistry {
         optionalManufacturerData.add(id);
       }
     }
-    // Deduplicate filters.
-    const seen = new Set();
-    const unique = filters.filter((f) => {
-      const k = JSON.stringify(f);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
+    // Deduplicate filters: one per JSON form, at the position of its first occurrence.
+    const unique = [...new Map(filters.map((f) => [JSON.stringify(f), f])).values()];
     const filterable = unique.length > 0;
     return {
       filterable,

@@ -1,5 +1,5 @@
 import { FrameAssembler, sum8, u16be, i16be, setU16be } from '@ubms/transport';
-import { r } from '../common/util.js';
+import { h2, r, z } from '../common/util.js';
 import { DATA_FRAME_LENGTH, FRAME_TYPE, cellStatistics, parseDeviceInfo, softwareMajor } from './protocol.js';
 
 /**
@@ -47,12 +47,6 @@ export const BAL_MAX_CELLS = 24;
  * chunks less regularly, and the balancer answers within 1 s (spec 2.2, 3.4 step 1).
  */
 const STALE_MS = 300;
-
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-
-/** @param {number} v */
-const z = (v) => (v === 0 ? 0 : v);
 
 // ---------------------------------------------------------------------------------------------
 // RS485 requests

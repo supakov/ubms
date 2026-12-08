@@ -1,26 +1,7 @@
-import {
-  FrameAssembler,
-  sum8,
-  sum16,
-  crc16Modbus,
-  hex,
-  ascii,
-  asciiBytes,
-  indexOf,
-  u16le,
-  i16le,
-  u32le,
-  i32le,
-  u16be,
-  i16be,
-  u32be,
-  setU16le,
-  setU32le,
-  setU16be,
-  setU32be,
-} from '@ubms/transport';
+import { FrameAssembler, sum8, sum16, hex, ascii, asciiBytes, indexOf, u16le, i16le, u32le, i32le, u16be, i16be, u32be, setU16le, setU32le, setU16be, setU32be } from '@ubms/transport';
 import { msg } from '@ubms/bms-core';
-import { r } from '../common/util.js';
+import { encodeReadRequest, encodeWriteMultiple, modbusCrcOk, withModbusCrc } from '../common/modbus.js';
+import { h2, h4, r, z } from '../common/util.js';
 
 /**
  * JK BMS (Jikong) protocols, pure functions without I/O. Specification: docs/protocols/jk.md.
@@ -147,9 +128,6 @@ function popcount(v) {
 
 /** Decimals that represent a scale exactly (0.001 -> 3). @param {number} scale */
 const decimalsOf = (scale) => (scale >= 1 ? 0 : Math.round(-Math.log10(scale)));
-
-/** Avoid -0 in results. @param {number} v */
-const z = (v) => (v === 0 ? 0 : v);
 
 /**
  * @typedef {'u8'|'i8'|'u16'|'i16'|'u32'|'i32'|'f32'|'bool8'|'bool32'|'temp'} FieldType
@@ -1049,52 +1027,12 @@ export const PB_TRIGGER_TYPE = Object.freeze({ [PB_TRIGGER.DEVICE_INFO]: FRAME_T
 export const PB_DEFAULT_ADDRESS = 1;
 
 /**
- * @param {Uint8Array} f
- * @param {number} end exclusive end of the CRC range
- */
-const putCrc = (f, end) => {
-  const crc = crc16Modbus(f, 0, end);
-  f[end] = crc & 0xff;
-  f[end + 1] = crc >>> 8;
-};
-
-/** @param {Uint8Array} f */
-export const modbusCrcValid = (f) => f.length >= 4 && crc16Modbus(f, 0, f.length - 2) === (f[f.length - 2] | (f[f.length - 1] << 8));
-
-/**
- * FC 0x10 write of `data` (even length, big endian words) at a byte address register.
- * @param {number} address
- * @param {number} register
- * @param {ArrayLike<number>} data
- */
-export function modbusWriteRequest(address, register, data) {
-  if (data.length % 2) throw new RangeError('Modbus writes need an even number of bytes');
-  const f = new Uint8Array(9 + data.length);
-  f[0] = address;
-  f[1] = 0x10;
-  setU16be(f, 2, register);
-  setU16be(f, 4, data.length / 2);
-  f[6] = data.length;
-  f.set(data, 7);
-  putCrc(f, 7 + data.length);
-  return f;
-}
-
-/**
  * FC 0x03 read (not used by the driver; spec 3.6.2 explains why).
  * @param {number} address
  * @param {number} register
  * @param {number} quantity
  */
-export function modbusReadRequest(address, register, quantity) {
-  const f = new Uint8Array(8);
-  f[0] = address;
-  f[1] = 0x03;
-  setU16be(f, 2, register);
-  setU16be(f, 4, quantity);
-  putCrc(f, 6);
-  return f;
-}
+export const modbusReadRequest = (address, register, quantity) => encodeReadRequest(address, 0x03, register, quantity);
 
 /**
  * Trigger request: a write of 0 to one register; the BMS answers with a 300 byte frame plus the
@@ -1102,7 +1040,7 @@ export function modbusReadRequest(address, register, quantity) {
  * @param {number} address
  * @param {number} register PB_TRIGGER value
  */
-export const pbTriggerRequest = (address, register) => modbusWriteRequest(address, register, [0, 0]);
+export const pbTriggerRequest = (address, register) => encodeWriteMultiple(address, register, [0]);
 
 /**
  * 32 bit setting write: 2 registers, 4 bytes, big endian, two's complement (spec 3.6.2, 7).
@@ -1111,9 +1049,8 @@ export const pbTriggerRequest = (address, register) => modbusWriteRequest(addres
  * @param {number} raw
  */
 export function pbWriteU32(address, register, raw) {
-  const data = new Uint8Array(4);
-  setU32be(data, 0, raw >>> 0);
-  return modbusWriteRequest(address, register, data);
+  const u = raw >>> 0;
+  return encodeWriteMultiple(address, register, [u >>> 16, u & 0xffff]);
 }
 
 /**
@@ -1122,11 +1059,7 @@ export function pbWriteU32(address, register, raw) {
  * @param {number} register
  * @param {number} raw
  */
-export function pbWriteU16(address, register, raw) {
-  const data = new Uint8Array(2);
-  setU16be(data, 0, raw & 0xffff);
-  return modbusWriteRequest(address, register, data);
-}
+export const pbWriteU16 = (address, register, raw) => encodeWriteMultiple(address, register, [raw & 0xffff]);
 
 /**
  * Decode a Modbus request frame (FC 0x10 or 0x03).
@@ -1134,7 +1067,7 @@ export function pbWriteU16(address, register, raw) {
  */
 export function parseModbusRequest(f) {
   /** @type {Record<string, any>} */
-  const out = { address: f[0], function: f[1], register: u16be(f, 2), quantity: u16be(f, 4), crcValid: modbusCrcValid(f) };
+  const out = { address: f[0], function: f[1], register: u16be(f, 2), quantity: u16be(f, 4), crcValid: modbusCrcOk(f) };
   if (f[1] === 0x10 && f.length >= 9) {
     const n = f[6];
     out.byteCount = n;
@@ -1151,8 +1084,8 @@ export function parseModbusRequest(f) {
  * @param {Uint8Array} f
  */
 export function parseModbusResponse(f) {
-  if (f[1] & 0x80) return { address: f[0], function: f[1], exceptionCode: f[2], crcValid: modbusCrcValid(f) };
-  return { address: f[0], function: f[1], register: u16be(f, 2), quantity: u16be(f, 4), crcValid: modbusCrcValid(f) };
+  if (f[1] & 0x80) return { address: f[0], function: f[1], exceptionCode: f[2], crcValid: modbusCrcOk(f) };
+  return { address: f[0], function: f[1], register: u16be(f, 2), quantity: u16be(f, 4), crcValid: modbusCrcOk(f) };
 }
 
 /**
@@ -1161,10 +1094,10 @@ export function parseModbusResponse(f) {
  * @param {number} [register] when given, the acknowledged register must match
  */
 export const isPbWriteAck = (f, address, register) =>
-  f.length === 8 && f[0] === address && f[1] === 0x10 && modbusCrcValid(f) && (register === undefined || u16be(f, 2) === register);
+  f.length === 8 && f[0] === address && f[1] === 0x10 && modbusCrcOk(f) && (register === undefined || u16be(f, 2) === register);
 
 /** @param {Uint8Array} f @param {number} address */
-export const isModbusException = (f, address) => f.length === 5 && f[0] === address && (f[1] & 0x80) !== 0 && modbusCrcValid(f);
+export const isModbusException = (f, address) => f.length === 5 && f[0] === address && (f[1] & 0x80) !== 0 && modbusCrcOk(f);
 
 /** Start bytes of FC 0x10 answers and exceptions of every DIP address 0..15 (spec 2.3). */
 const PB_ANSWER_SYNC = Array.from({ length: 16 }, (_, a) => [
@@ -1185,7 +1118,7 @@ export function createPbAssembler() {
     new FrameAssembler({
       sync: [DATA_HEADER, ...PB_ANSWER_SYNC],
       length: (buf) => (buf[0] === DATA_HEADER[0] && buf[1] === DATA_HEADER[1] ? DATA_FRAME_LENGTH : buf[1] === 0x90 ? 5 : 8),
-      validate: (f) => (f.length === DATA_FRAME_LENGTH ? isDataFrame(f) : modbusCrcValid(f)),
+      validate: (f) => (f.length === DATA_FRAME_LENGTH ? isDataFrame(f) : modbusCrcOk(f)),
       onFrame,
       onDiscard,
       maxLength: DATA_FRAME_LENGTH,
@@ -1193,40 +1126,10 @@ export function createPbAssembler() {
 }
 
 /**
- * Device side assembler for FC 0x10 requests of one address (test devices).
- * @param {number} address
- */
-export function createModbusRequestAssembler(address) {
-  /** @param {{ onFrame: (frame: Uint8Array) => void, onDiscard?: (bytes: Uint8Array, reason: string) => void }} handlers */
-  return ({ onFrame, onDiscard }) =>
-    new FrameAssembler({ sync: [[address, 0x10]], length: (buf) => (buf.length < 7 ? 0 : 9 + buf[6]), validate: modbusCrcValid, onFrame, onDiscard, maxLength: 9 + 254 });
-}
-
-/**
  * FC 0x10 answer for a request (test devices): echo of address, function, register, quantity.
  * @param {Uint8Array} request
  */
-export function modbusWriteAck(request) {
-  const f = new Uint8Array(8);
-  f.set(request.subarray(0, 6), 0);
-  putCrc(f, 6);
-  return f;
-}
-
-/**
- * Exception answer (test devices).
- * @param {number} address
- * @param {number} fn function code of the request
- * @param {number} code exception code
- */
-export function modbusException(address, fn, code) {
-  const f = new Uint8Array(5);
-  f[0] = address;
-  f[1] = fn | 0x80;
-  f[2] = code;
-  putCrc(f, 3);
-  return f;
-}
+export const modbusWriteAck = (request) => withModbusCrc(request.subarray(0, 6));
 
 // ---------------------------------------------------------------------------------------------
 // JK-B UART / RS485 "4E 57" protocol (spec 3.5, 6.6)
@@ -1532,11 +1435,6 @@ export function splitUartVersion(text) {
 // ---------------------------------------------------------------------------------------------
 // Protocol log descriptions
 // ---------------------------------------------------------------------------------------------
-
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-/** @param {number} v */
-const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /** Names of requests and buttons (length 0) for the log. */
 const COMMAND_NAMES = /** @type {Record<number, string>} */ ({

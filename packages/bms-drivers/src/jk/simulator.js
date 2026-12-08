@@ -1,5 +1,6 @@
 import { SimBattery } from '../common/sim-battery.js';
-import { every, r } from '../common/util.js';
+import { extremes, replier, serve } from '../common/sim.js';
+import { clamp, r } from '../common/util.js';
 import {
   CMD,
   CONTROL_BITS,
@@ -196,10 +197,7 @@ export function createJkSimulator(device, opts = {}) {
   /** Every command frame received, for tests. @type {Uint8Array[]} */
   const received = [];
 
-  /** @param {Uint8Array} bytes */
-  const send = (bytes) => {
-    if (device.isOpen) device.write(bytes).catch(() => {});
-  };
+  const send = replier(device, 0);
   const counter = () => (state.counter = (state.counter + 1) & 0xff);
   /** Restore the battery side effects of the switches after loading a value set. */
   const applySwitches = () => {
@@ -212,8 +210,7 @@ export function createJkSimulator(device, opts = {}) {
     const cells = battery.cellVoltages();
     const voltage = r(cells.reduce((a, b) => a + b, 0), 3);
     const current = battery.current;
-    const min = Math.min(...cells);
-    const max = Math.max(...cells);
+    const { min, max, minIndex, maxIndex } = extremes(cells);
     const balancing = battery.balancing.some(Boolean);
     const countdown = Math.max(0, Math.round((state.emergencyUntil - Date.now()) / 1000));
     const temps = battery.temps;
@@ -223,8 +220,8 @@ export function createJkSimulator(device, opts = {}) {
       cellResistances: battery.wireResistance.map((w) => r(0.05 + w * 0.03, 3)),
       cellVoltageAverage: r(voltage / cells.length, 3),
       cellVoltageDelta: r(max - min, 3),
-      cellVoltageMaxIndex: cells.indexOf(max),
-      cellVoltageMinIndex: cells.indexOf(min),
+      cellVoltageMaxIndex: maxIndex,
+      cellVoltageMinIndex: minIndex,
       temperatureMos: r(battery.mosTemp, 1),
       temperature1: r(temps[0] ?? 20, 1),
       temperature2: temps.length > 1 ? r(temps[1], 1) : null,
@@ -308,7 +305,7 @@ export function createJkSimulator(device, opts = {}) {
         state.emergencyUntil = raw ? Date.now() + (/** @type {any} */ (info).emergencyDuration ?? 30) * 60000 : 0;
         return true;
       case CMD.SOC_CALIBRATION:
-        battery.soc = Math.max(0, Math.min(100, raw));
+        battery.soc = clamp(raw, 0, 100);
         return true;
       case 0x64: // voltage calibration
       case 0x67: // current calibration
@@ -385,15 +382,11 @@ export function createJkSimulator(device, opts = {}) {
     applyWrite(register, raw);
   };
 
-  const assembler = createCommandAssembler({ onFrame: handle });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const stopTimer =
-    streamMs > 0
-      ? every(() => {
-          battery.step(streamMs / 1000);
-          if (state.streaming) sendCellInfo();
-        }, streamMs)
-      : () => {};
+  /** @param {number} dt */
+  const step = (dt) => {
+    battery.step(dt);
+    if (state.streaming) sendCellInfo();
+  };
 
   return {
     battery,
@@ -403,9 +396,6 @@ export function createJkSimulator(device, opts = {}) {
     received,
     /** Send one cell info frame now (tests without the timer). */
     sendCellInfo,
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop: serve(device, createCommandAssembler({ onFrame: handle }), step, streamMs),
   };
 }

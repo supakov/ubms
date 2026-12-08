@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { ProtocolLog, concat, createLinkPair, fromHex, hex, sleep, sum8, u32le } from '@ubms/transport';
+import { ProtocolLog, concat, createLinkPair, fromHex, hex, sum8, u32le } from '@ubms/transport';
 import { BmsSession, DriverRegistry, fieldMap, validateValue } from '@ubms/bms-core';
 import * as P from '../src/jk/protocol.js';
 import * as B from '../src/jk/balancer-protocol.js';
@@ -18,14 +17,11 @@ import {
 import { createJkBalancerRs485Simulator } from '../src/jk/balancer-simulator.js';
 import { createJkSimulator, jkDrivers } from '../src/jk/index.js';
 import { drivers } from '../src/index.js';
+import { assertClose, fakeBleHandle, fakeSerialPort, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: string, hex: string, expected: Record<string, any> }>} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/jk-balancer.json', import.meta.url), 'utf8'));
-const byId = (/** @type {string} */ id) => {
-  const v = vectors.find((x) => x.id === id);
-  assert.ok(v, `vector ${id}`);
-  return /** @type {NonNullable<typeof v>} */ (v);
-};
+const vectors = loadVectors('jk-balancer');
+const byId = vectorLookup(vectors);
 const rs485 = vectors.filter((v) => v.variant === 'JK_BALANCER_RS485');
 const jk04 = vectors.filter((v) => v.variant === 'JK04');
 
@@ -33,113 +29,8 @@ const jk04 = vectors.filter((v) => v.variant === 'JK04');
 // Helpers
 // ---------------------------------------------------------------------------------------------
 
-/** Decimals written in a number literal. @param {number} n */
-function decimalsOf(n) {
-  const s = String(n);
-  if (s.includes('e')) return 12;
-  const i = s.indexOf('.');
-  return i < 0 ? 0 : s.length - i - 1;
-}
-
-/**
- * Deep comparison of numbers. A whole number must match exactly (1e-9 for double arithmetic);
- * other numbers within half a unit in the last written decimal of the expected number (the
- * vectors round to 3 or 4 decimals), at least 1e-6 and at most 5e-4, so a value with one or two
- * written decimals cannot hide an offset or a scale error.
- * @param {any} actual
- * @param {any} expected
- * @param {string} path
- */
-function assertClose(actual, expected, path) {
-  if (typeof expected === 'number') {
-    assert.equal(typeof actual, 'number', `${path}: expected ${expected}, got ${JSON.stringify(actual)}`);
-    const tol = Number.isInteger(expected) ? 1e-9 : Math.min(5e-4, Math.max(1e-6, 0.5 * 10 ** -decimalsOf(expected))) + 1e-12;
-    assert.ok(Math.abs(actual - expected) <= tol, `${path}: got ${actual}, expected ${expected}`);
-  } else if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${path}: expected an array, got ${JSON.stringify(actual)}`);
-    assert.equal(actual.length, expected.length, `${path}: length`);
-    expected.forEach((e, i) => assertClose(actual[i], e, `${path}[${i}]`));
-  } else if (expected !== null && typeof expected === 'object') {
-    for (const [k, e] of Object.entries(expected)) assertClose(actual?.[k], e, `${path}.${k}`);
-  } else {
-    assert.equal(actual, expected, path);
-  }
-}
-
-/** Poll a condition. @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 6000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
-
-/** Device side write that ignores a closed link. @param {import('@ubms/transport').Link} device @param {Uint8Array} bytes */
-const tx = (device, bytes) => {
-  device.write(bytes).catch(() => {});
-};
-
 /** @param {number[]} xs */
 const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-
-/**
- * Fake BLE device handle: every channel is a new link pair with a device attached.
- * @param {ProtocolLog} log
- * @param {{ name?: string, attach: (device: import('@ubms/transport').MemoryLink) => any }} opts
- */
-function fakeBleHandle(log, { name = 'BMS', attach }) {
-  /** @type {any[]} */
-  const sims = [];
-  return {
-    name,
-    connected: false,
-    sims,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return [{ uuid: '0000ffe0-0000-1000-8000-00805f9b34fb', characteristics: [] }];
-    },
-    /** @param {{ chunkSize?: number }} profile */
-    async openChannel(profile) {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
-
-/**
- * Fake serial port: every probe opens a new link pair; the device answers only at 9600 baud.
- * @param {ProtocolLog} log
- * @param {(device: import('@ubms/transport').MemoryLink) => any} attach
- */
-function fakeSerialPort(log, attach) {
-  /** @type {any[]} */
-  const sims = [];
-  /** @type {number[]} */
-  const baudRates = [];
-  return {
-    sims,
-    baudRates,
-    /** @param {{ baudRate: number }} opts */
-    async openLink(opts) {
-      baudRates.push(opts.baudRate);
-      const { host, device } = createLinkPair({ log, deviceChunkSize: 32 });
-      await host.open();
-      await device.open();
-      if (opts.baudRate === 9600) sims.push(attach(device));
-      return host;
-    },
-  };
-}
 
 /**
  * Replay of a captured JK-B2A16S hw 3.0 sw 3.3.0 (jk-balancer.json): device info on 0x97;
@@ -593,7 +484,7 @@ test('definitions: balancer device type, detection order and demo', () => {
 test('session: JK04 balancer over Bluetooth with automatic detection, settings and writes (captured frames)', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 200 });
-  const handle = fakeBleHandle(log, { name: 'BMS', attach: b2a16sDevice });
+  const handle = fakeBleHandle(log, { name: 'BMS', attach: b2a16sDevice, services: [0xffe0] });
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));
@@ -661,7 +552,7 @@ test('session: JK BMSes are left to jk-ble after one device info request', async
   ])) {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 200 });
-    const handle = fakeBleHandle(log, { name, attach: (device) => createJkSimulator(device, { variant, streamMs: 200 }) });
+    const handle = fakeBleHandle(log, { name, attach: (device) => createJkSimulator(device, { variant, streamMs: 200 }), services: [0xffe0] });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'jk-ble', variant);
@@ -678,7 +569,7 @@ test('session: a balancer with a user defined JK name is not taken by jk-ble', a
   for (const name of ['JK-Garage', 'JK_B2A16S balancer']) {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 200 });
-    const handle = fakeBleHandle(log, { name, attach: b2a16sDevice });
+    const handle = fakeBleHandle(log, { name, attach: b2a16sDevice, services: [0xffe0] });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'jk-balancer-ble', name);
@@ -695,7 +586,7 @@ test('session: a balancer with a user defined JK name is not taken by jk-ble', a
 test('session: JK balancer over RS485 found after the JK BMS serial protocols, settings and echo check', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 200, probeTimeoutMs: 600 });
-  const port = fakeSerialPort(log, (device) => createJkBalancerRs485Simulator(device, { stepMs: 0, maxCurrentLimitMa: 900 }));
+  const port = fakeSerialPort(log, (device) => createJkBalancerRs485Simulator(device, { stepMs: 0, maxCurrentLimitMa: 900 }), { baudRate: 9600, kind: 'memory', chunk: 32 });
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));

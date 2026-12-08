@@ -1,5 +1,6 @@
 import { field, buildSchema, relation, msg } from '@ubms/bms-core';
 import { r } from '../common/util.js';
+import { PROT_ABOVE_REC, PROT_BELOW_REC, REC_ABOVE_PROT, REC_BELOW_PROT, allOf } from '../common/validators.js';
 import {
   CMD,
   CONTROL_BITS,
@@ -72,10 +73,6 @@ const CELL_COUNT = msg('Must match the number of connected cells. A wrong value 
 
 // Cross-field messages -------------------------------------------------------------------------
 
-const PROT_ABOVE_REC = msg('Protection must be above its recovery value');
-const REC_BELOW_PROT = msg('Recovery must be below protection');
-const PROT_BELOW_REC = msg('Protection must be below its recovery value');
-const REC_ABOVE_PROT = msg('Recovery must be above protection');
 const OVPR_ABOVE_UVPR = msg('Overvoltage recovery must be above undervoltage recovery');
 const UVPR_BELOW_OVPR = msg('Undervoltage recovery must be below overvoltage recovery');
 const UVP_ABOVE_POWER_OFF = msg('Undervoltage protection must be above the power off voltage');
@@ -92,17 +89,6 @@ const OVP_ABOVE_BALANCE = msg('Overvoltage protection must be above the balance 
 const BALANCE_BELOW_OVP = msg('Balance start voltage must be below overvoltage protection');
 const HEAT_START_BELOW_STOP = msg('Heating start temperature must be below the stop temperature');
 const HEAT_STOP_ABOVE_START = msg('Heating stop temperature must be above the start temperature');
-
-/** @param {...((values: Record<string, any>) => string | null)} checks */
-function all(...checks) {
-  return (/** @type {Record<string, any>} */ values) => {
-    for (const c of checks) {
-      const e = c(values);
-      if (e) return e;
-    }
-    return null;
-  };
-}
 
 /**
  * `relation` that is skipped while either value is 0 (feature absent, spec 7.8).
@@ -304,7 +290,7 @@ export function buildJkSchema({ variant = VARIANT.JK02_32S, link = 'ble', cellCo
   // Cell voltage protection (spec 7.1).
   reg('cell.ovp', 'cellOvp', {
     ...CELL_V,
-    validate: all(
+    validate: allOf(
       relation('cell.ovp', '>', 'cell.ovpr', PROT_ABOVE_REC),
       relSet('cell.ovp', '>', 'charge.request_voltage', OVP_ABOVE_CHARGE),
       relSet('cell.ovp', '>', 'charge.float_voltage', OVP_ABOVE_CHARGE),
@@ -314,15 +300,15 @@ export function buildJkSchema({ variant = VARIANT.JK02_32S, link = 'ble', cellCo
   });
   reg('cell.ovpr', 'cellOvpr', {
     ...CELL_V,
-    validate: all(relation('cell.ovpr', '<', 'cell.ovp', REC_BELOW_PROT), relation('cell.ovpr', '>', 'cell.uvpr', OVPR_ABOVE_UVPR)),
+    validate: allOf(relation('cell.ovpr', '<', 'cell.ovp', REC_BELOW_PROT), relation('cell.ovpr', '>', 'cell.uvpr', OVPR_ABOVE_UVPR)),
   });
   reg('cell.uvp', 'cellUvp', {
     ...CELL_V,
-    validate: all(relation('cell.uvp', '<', 'cell.uvpr', PROT_BELOW_REC), relation('cell.uvp', '>', 'cell.power_off_voltage', UVP_ABOVE_POWER_OFF)),
+    validate: allOf(relation('cell.uvp', '<', 'cell.uvpr', PROT_BELOW_REC), relation('cell.uvp', '>', 'cell.power_off_voltage', UVP_ABOVE_POWER_OFF)),
   });
   reg('cell.uvpr', 'cellUvpr', {
     ...CELL_V,
-    validate: all(relation('cell.uvpr', '>', 'cell.uvp', REC_ABOVE_PROT), relation('cell.uvpr', '<', 'cell.ovpr', UVPR_BELOW_OVPR)),
+    validate: allOf(relation('cell.uvpr', '>', 'cell.uvp', REC_ABOVE_PROT), relation('cell.uvpr', '<', 'cell.ovpr', UVPR_BELOW_OVPR)),
   });
   reg('cell.power_off_voltage', 'powerOffVoltage', { ...CELL_V, validate: relation('cell.power_off_voltage', '<', 'cell.uvp', POWER_OFF_BELOW_UVP) });
 
@@ -333,7 +319,7 @@ export function buildJkSchema({ variant = VARIANT.JK02_32S, link = 'ble', cellCo
     {
       ...CELL_V_WIDE,
       description: FEATURE_ZERO,
-      validate: all(
+      validate: allOf(
         relSet('charge.request_voltage', '<', 'cell.ovp', CHARGE_BELOW_OVP),
         relSet('charge.request_voltage', '>', 'charge.float_voltage', RCV_ABOVE_RFV),
         relSet('charge.request_voltage', '>=', 'charge.soc100_voltage', RCV_NOT_BELOW_SOC100),
@@ -347,7 +333,7 @@ export function buildJkSchema({ variant = VARIANT.JK02_32S, link = 'ble', cellCo
     {
       ...CELL_V_WIDE,
       description: FEATURE_ZERO,
-      validate: all(relSet('charge.float_voltage', '<', 'charge.request_voltage', RFV_BELOW_RCV), relSet('charge.float_voltage', '<', 'cell.ovp', CHARGE_BELOW_OVP)),
+      validate: allOf(relSet('charge.float_voltage', '<', 'charge.request_voltage', RFV_BELOW_RCV), relSet('charge.float_voltage', '<', 'cell.ovp', CHARGE_BELOW_OVP)),
     },
     { guard: { nonZero: true } },
   );
@@ -364,7 +350,7 @@ export function buildJkSchema({ variant = VARIANT.JK02_32S, link = 'ble', cellCo
     {
       ...CELL_V_WIDE,
       description: FEATURE_ZERO,
-      validate: all(
+      validate: allOf(
         relSet('charge.soc100_voltage', '>', 'charge.soc0_voltage', SOC100_ABOVE_SOC0),
         relSet('charge.soc100_voltage', '<', 'cell.ovp', CHARGE_BELOW_OVP),
         relSet('charge.soc100_voltage', '<=', 'charge.request_voltage', SOC100_NOT_ABOVE_RCV),
@@ -622,38 +608,45 @@ export const JK04_START_VOLTAGE_READ_ONLY = msg(
 );
 
 /**
+ * Field of a JK04 settings frame value, written with its register as float32 or integer (spec
+ * 6.4, 5.2).
+ * @param {string} id
+ * @param {string} name JK04_SETTINGS_LAYOUT field
+ * @param {Partial<SettingField>} [props]
+ */
+export function jk04Field(id, name, props = {}) {
+  const s = /** @type {(typeof JK04_SETTINGS_LAYOUT)[number]} */ (JK04_SETTINGS_LAYOUT.find((x) => x.name === name));
+  return field(id, { ...props, meta: { kind: 'reg', source: 'settings', name, scale: 1, write: { link: 'ble', register: s.register, length: s.length, float: s.type === 'f32' } } });
+}
+
+/** ADC reference of a JK04 balancer, a calibration value. */
+export const jk04VoltageReference = () =>
+  jk04Field('jk.voltage_reference', 'voltageCalibration', {
+    label: msg('Voltage reference'),
+    group: 'calibration',
+    unit: 'V',
+    decimals: 4,
+    min: 2.8,
+    max: 3.2,
+    danger: true,
+    advanced: true,
+    description: msg('ADC reference of the balancer (about 3.03 V); it scales every voltage reading.'),
+  });
+
+/**
  * JK04 balancer (spec 6.4, 5.2): float32 values, written with the same registers by ESPHome and
  * batmon-ha. The balance start voltage stays read only (see JK04_START_VOLTAGE_READ_ONLY).
  * @returns {SettingsSchema}
  */
 export function buildJk04Schema() {
-  /**
-   * @param {string} id
-   * @param {string} name
-   * @param {Partial<SettingField>} [props]
-   */
-  const j = (id, name, props = {}) => {
-    const s = /** @type {(typeof JK04_SETTINGS_LAYOUT)[number]} */ (JK04_SETTINGS_LAYOUT.find((x) => x.name === name));
-    return field(id, { ...props, meta: { kind: 'reg', source: 'settings', name, scale: 1, write: { link: 'ble', register: s.register, length: s.length, float: s.type === 'f32' } } });
-  };
   return buildSchema([
-    j('cell.power_off_voltage', 'powerOffVoltage', { min: 2, max: 3.7 }),
+    jk04Field('cell.power_off_voltage', 'powerOffVoltage', { min: 2, max: 3.7 }),
     field('balance.start_voltage', { readOnly: true, description: JK04_START_VOLTAGE_READ_ONLY, meta: { kind: 'reg', source: 'settings', name: 'balanceStartVoltage' } }),
-    j('balance.trigger_delta', 'balanceTriggerVoltage', { min: 0.002, max: 1 }),
-    j('balance.max_current', 'maxBalanceCurrent', { decimals: 2, min: 0.1, max: 10 }),
-    j('switch.balance', 'balancerSwitch'),
-    j('system.cell_count', 'cellCount', { min: 1, max: 24, step: 1, danger: true, advanced: true, description: CELL_COUNT }),
-    j('jk.voltage_reference', 'voltageCalibration', {
-      label: msg('Voltage reference'),
-      group: 'calibration',
-      unit: 'V',
-      decimals: 4,
-      min: 2.8,
-      max: 3.2,
-      danger: true,
-      advanced: true,
-      description: msg('ADC reference of the balancer (about 3.03 V); it scales every voltage reading.'),
-    }),
+    jk04Field('balance.trigger_delta', 'balanceTriggerVoltage', { min: 0.002, max: 1 }),
+    jk04Field('balance.max_current', 'maxBalanceCurrent', { decimals: 2, min: 0.1, max: 10 }),
+    jk04Field('switch.balance', 'balancerSwitch'),
+    jk04Field('system.cell_count', 'cellCount', { min: 1, max: 24, step: 1, danger: true, advanced: true, description: CELL_COUNT }),
+    jk04VoltageReference(),
   ]);
 }
 

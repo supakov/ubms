@@ -9,9 +9,7 @@
  * @param {number} [end]
  */
 export function sum8(bytes, start = 0, end = bytes.length) {
-  let s = 0;
-  for (let i = start; i < end; i++) s += bytes[i];
-  return s & 0xff;
+  return sum16(bytes, start, end) & 0xff;
 }
 
 /**

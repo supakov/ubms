@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { ProtocolLog, FrameChannel, createLinkPair, fromHex, hex, concat, crc16Modbus } from '@ubms/transport';
 import { BmsSession, DriverRegistry, SETTINGS, SETTING_GROUPS, deriveSnapshot, validateAll } from '@ubms/bms-core';
 import { SimBattery } from '../src/common/sim-battery.js';
@@ -17,14 +16,10 @@ import {
   valueToRaw,
 } from '../src/ant/settings.js';
 import { antDrivers, createAntSimulator, createAntLegacySimulator, isBlankPage, parametersLocked, newStatusSnapshot, oldStatusSnapshot } from '../src/ant/index.js';
+import { fakeSerialPort, linkSession, loadVectors, vectorLookup, waitFor } from './helpers.js';
 
-const vectors = JSON.parse(readFileSync(new URL('./vectors/ant.json', import.meta.url), 'utf8'));
-/** @param {string} id */
-const vector = (id) => {
-  const v = vectors.find((x) => x.id === id);
-  assert.ok(v, `vector ${id} exists`);
-  return v;
-};
+const vectors = loadVectors('ant');
+const vector = vectorLookup(vectors);
 /** @param {string} id */
 const bytesOf = (id) => fromHex(vector(id).hex);
 
@@ -75,19 +70,8 @@ function feed(bytes, push, size) {
   }
 }
 
-/**
- * @param {() => any} fn
- * @param {number} [timeout]
- */
-async function until(fn, timeout = 3000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const v = fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('condition not met in time');
-}
+/** @template T @param {() => T} fn @param {number} [timeout] */
+const until = (fn, timeout = 3000) => waitFor(fn, timeout, 10);
 
 const schema = buildAntSchema();
 
@@ -648,17 +632,12 @@ test('simulator round trip over a fragmented link', async () => {
  * @param {{ chunk?: number }} [opts]
  */
 async function startSession(createSim, { chunk = 20 } = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(antDrivers), log, pollIntervalMs: 50, probeTimeoutMs: 1000 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: chunk });
-  await device.open();
-  const sim = createSim(device);
+  const s = await linkSession({ drivers: antDrivers, pollIntervalMs: 50, probeTimeoutMs: 1000, chunk, attach: createSim });
   const close = async () => {
-    await session.disconnect();
-    sim.stop();
-    await device.close();
+    await s.close();
+    await s.device.close();
   };
-  return { log, session, host, device, sim, close };
+  return { ...s, close };
 }
 
 test('session: ANT 2021+ protocol end to end (snapshot, info, settings, writes, switches, actions)', async () => {
@@ -801,24 +780,12 @@ test('session: ANT 2021+ protocol end to end (snapshot, info, settings, writes, 
 test('session: auto detection on a serial port picks the 2021+ protocol at 19200 baud', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(antDrivers), log, pollIntervalMs: 50, probeTimeoutMs: 600 });
-  /** @type {Array<{ stop: () => void }>} */
-  const sims = [];
-  /** @type {number[]} */
-  const bauds = [];
-  const port = {
-    async openLink(/** @type {{ baudRate: number }} */ options) {
-      bauds.push(options.baudRate);
-      const { host, device } = createLinkPair({ log, kind: 'serial' });
-      await host.open();
-      await device.open();
-      sims.push(createAntSimulator(device, { tickMs: 0 }));
-      return host;
-    },
-  };
+  const port = fakeSerialPort(log, (device) => createAntSimulator(device, { tickMs: 0 }));
+  const { sims } = port;
   try {
     await session.connect({ kind: 'serial', handle: port, selection: 'auto' });
     assert.equal(session.definition?.id, 'ant');
-    assert.deepEqual(bauds, [19200]);
+    assert.deepEqual(port.baudRates, [19200]);
     // Serial links also offer the Bluetooth module switch.
     assert.ok(session.driver?.getSettingsSchema()?.groups.some((g) => g.fields.some((f) => f.id === 'ant.bluetooth_off')));
   } finally {

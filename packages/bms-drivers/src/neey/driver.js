@@ -1,6 +1,8 @@
-import { BaseDriver, SEVERITY_ORDER, alarm, fieldMap, msg } from '@ubms/bms-core';
+import { SEVERITY_ORDER, alarm, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
-import { r } from '../common/util.js';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { gattProfile } from '../common/links.js';
+import { compact, errorText, h2, isTimeout, r, setBits, waitUntil, z } from '../common/util.js';
 import {
   MAX_CELLS,
   STATUS,
@@ -108,29 +110,6 @@ const INFO_REFRESH_MS = 60000;
 const MAX_VARIANT_REQUESTS = 3;
 const VARIANT_RETRY_MS = 10000;
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {number} at epoch ms */
-const waitUntil = (at) => {
-  const ms = at - Date.now();
-  return ms > 0 ? sleep(ms) : Promise.resolve();
-};
-/** @param {number} v */
-const z = (v) => (v === 0 ? 0 : v);
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-
-/**
- * Drop undefined properties.
- * @template {Record<string, any>} T
- * @param {T} o
- * @returns {T}
- */
-function compact(o) {
-  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
-  return o;
-}
-
 /**
  * Operation status texts (spec 9.1, [SY] OPERATION_STATUS). 0x07 keeps the neutral [SY] text:
  * the sources do not tell whether the pack or the supply voltage is meant.
@@ -203,13 +182,6 @@ class AlarmList {
   }
 }
 
-/** 1-based cell numbers of a mask. @param {number} mask */
-const cellNumbers = (mask) => {
-  const out = [];
-  for (let i = 0; i < MAX_CELLS; i++) if ((mask >>> i) & 1) out.push(i + 1);
-  return out;
-};
-
 /**
  * Alarms of the operation status (spec 9.1).
  * @param {AlarmList} out
@@ -255,7 +227,7 @@ function maskAlarms(out, c, { configured, shown }) {
    */
   const cells = (mask, limit, id, extra = {}) => {
     const m = (mask ?? 0) & limit;
-    if (m) out.add(id, { ...extra, source: `cells ${cellNumbers(m).join(', ')}` });
+    if (m) out.add(id, { ...extra, source: `cells ${setBits(m, MAX_CELLS).map((i) => i + 1).join(', ')}` });
   };
   const all = firstCells(shown);
   cells(c.cellDetectionFailedMask, firstCells(configured), 'cell_wire_open');
@@ -266,7 +238,7 @@ function maskAlarms(out, c, { configured, shown }) {
   cells(c.cellWireResistanceMask, all, 'wire_resistance');
   const t = c.temperatureWarningMask ?? 0;
   if (t) {
-    const sensors = [0, 1, 2, 3, 4, 5, 6, 7].filter((b) => (t >>> b) & 1).map((b) => b + 1);
+    const sensors = setBits(t, 8).map((b) => b + 1);
     out.add('neey.system_overtemperature', { label: LABEL_OVERTEMPERATURE, severity: 'warning', source: `sensors ${sensors.join(', ')}` });
   }
   // Meaning unverified on both variants (spec 9.3).
@@ -426,7 +398,7 @@ export function neeyDeviceInfo(d, { variant } = {}) {
 // Driver
 // ---------------------------------------------------------------------------------------------
 
-export class NeeyBleDriver extends BaseDriver {
+export class NeeyBleDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -555,7 +527,7 @@ export class NeeyBleDriver extends BaseDriver {
    */
   async probe({ timeout = 2500 } = {}) {
     await sleep(LISTEN_MS);
-    if (this.cellFrame) this.log?.event('NEEY: cell info frames are streaming already', { source: this.definition.id });
+    if (this.cellFrame) this.logEvent('NEEY: cell info frames are streaming already');
     const attempt = Math.round(Math.max(500, Math.min(PROBE_ATTEMPT_MS, timeout * 0.6)));
     /** @type {Uint8Array | null} */
     let frame = null;
@@ -570,17 +542,17 @@ export class NeeyBleDriver extends BaseDriver {
         this.checksum = checksum;
         break;
       } catch (err) {
-        if (/** @type {any} */ (err)?.code !== 'TIMEOUT') {
+        if (!isTimeout(err)) {
           this.log?.warn(`NEEY probe: ${errorText(err)}`);
           return null;
         }
       }
     }
     if (!frame) return null;
-    if (this.checksum === 'xor8') this.log?.event('NEEY: the balancer answers only the xor8 requests of the old app, as GW SW-1.1.0 did (spec 3.4)', { source: this.definition.id });
+    if (this.checksum === 'xor8') this.logEvent('NEEY: the balancer answers only the xor8 requests of the old app, as GW SW-1.1.0 did (spec 3.4)');
     const problem = deviceInfoProblem(frame);
     if (problem) {
-      this.log?.event(`NEEY: device info frame rejected, ${problem}`, { source: this.definition.id });
+      this.logEvent(`NEEY: device info frame rejected, ${problem}`);
       return null;
     }
     this.device = parseDeviceInfo(frame);
@@ -597,10 +569,7 @@ export class NeeyBleDriver extends BaseDriver {
     }
     const variant = /** @type {string} */ (this.variant);
     const info = this.publishInfo(this.#info());
-    this.log?.event(
-      `NEEY ${model || '?'}, hardware ${this.device.hardwareVersion || '?'}, software ${this.device.softwareVersion || '?'}: ${variant}${this.variantConfirmed ? '' : ' (provisional)'}`,
-      { source: this.definition.id },
-    );
+    this.logEvent(`NEEY ${model || '?'}, hardware ${this.device.hardwareVersion || '?'}, software ${this.device.softwareVersion || '?'}: ${variant}${this.variantConfirmed ? '' : ' (provisional)'}`);
     return { variant, confidence: this.variantConfirmed ? 1 : 0.9, info };
   }
 
@@ -636,7 +605,7 @@ export class NeeyBleDriver extends BaseDriver {
       this.cellFramesAtRequest = this.cellFrames;
       if (this.weakCellRequests >= WEAK_CELL_REQUESTS && !this.stallSettingsSent) {
         this.stallSettingsSent = true;
-        this.log?.event('NEEY: the cell info request did not restart the stream, requesting the settings once', { source: this.definition.id });
+        this.logEvent('NEEY: the cell info request did not restart the stream, requesting the settings once');
         await this.channel.exclusive(() => this.#requestSettings(SETTINGS_TIMEOUT_MS)).catch((err) => this.log?.warn(`NEEY settings request for the stream: ${errorText(err)}`));
       } else {
         const req = cellInfoRequest(this.checksum);
@@ -720,9 +689,9 @@ export class NeeyBleDriver extends BaseDriver {
       try {
         const ack = await this.channel.requestUnqueued(bytes, { match: isAckFor(w.command, w.register), timeout: ACK_TIMEOUT_MS, name: d?.name, decode: d?.decode });
         const echo = parseShortAnswer(ack).rawValue;
-        this.log?.event(`NEEY: write acknowledged, register ${h2(w.register)}, value bytes ${echo}`, { source: this.definition.id });
+        this.logEvent(`NEEY: write acknowledged, register ${h2(w.register)}, value bytes ${echo}`);
       } catch (err) {
-        if (/** @type {any} */ (err)?.code !== 'TIMEOUT') throw err;
+        if (!isTimeout(err)) throw err;
         this.log?.warn('NEEY: no acknowledgement for the write; the settings frame shows whether it was applied');
       } finally {
         this.lastWriteAt = Date.now();
@@ -748,7 +717,6 @@ export class NeeyBleDriver extends BaseDriver {
 
   dispose() {
     this.offFrame?.();
-    this.channel.stop();
     super.dispose();
   }
 }
@@ -761,15 +729,7 @@ export class NeeyBleDriver extends BaseDriver {
  * GATT profile (spec 2.1): FFE1 for notifications and writes (properties 0x1C), written without
  * response as the vendor apps do, requests of exactly 20 bytes.
  */
-const BLE_PROFILE = {
-  id: 'neey-ffe0',
-  label: 'FFE0/FFE1',
-  service: 0xffe0,
-  notify: 0xffe1,
-  write: 0xffe1,
-  writeMode: /** @type {const} */ ('without-response'),
-  chunkSize: 20,
-};
+const BLE_PROFILE = gattProfile('neey-ffe0', 'FFE0/FFE1', [0xffe0, 0xffe1, 0xffe1], 'without-response');
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const neeyBleDefinition = {

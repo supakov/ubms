@@ -229,17 +229,7 @@ export const HISTORY_SERIES = [
   { id: 'cellMin', label: msg('Lowest cell'), unit: 'V', decimals: 3, group: 'cells', pick: (r) => finite(r.cmin) },
   { id: 'cellMax', label: msg('Highest cell'), unit: 'V', decimals: 3, group: 'cells', pick: (r) => finite(r.cmax) },
   { id: 'cellAvg', label: msg('Cell average'), unit: 'V', decimals: 3, group: 'cells', pick: (r) => finite(r.cavg) },
-  {
-    id: 'cellDelta',
-    label: msg('Cell difference'),
-    unit: 'mV',
-    decimals: 1,
-    group: 'cellDelta',
-    pick: (r) => {
-      const v = finite(r.cdel);
-      return v === undefined ? undefined : round(v * 1000, 1) + 0;
-    },
-  },
+  { id: 'cellDelta', label: msg('Cell difference'), unit: 'mV', decimals: 1, group: 'cellDelta', pick: (r) => (finite(r.cdel) === undefined ? undefined : round(r.cdel * 1000, 1) + 0) },
   { id: 'balanceCurrent', label: msg('Balance current'), unit: 'A', decimals: 3, group: 'balance', pick: (r) => finite(r.bi) },
   { id: 'capacity', label: msg('Remaining capacity'), unit: 'Ah', decimals: 2, group: 'capacity', pick: (r) => finite(r.cap) },
 ];

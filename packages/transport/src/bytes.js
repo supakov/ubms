@@ -216,55 +216,45 @@ export class ByteReader {
     this.offset += n;
     return this;
   }
-  u8() {
-    const v = u8(this.bytes, this.offset);
-    this.offset += 1;
+  /**
+   * Read with a fixed-size reader at the cursor, then advance the cursor by `size`.
+   * @param {(b: Uint8Array, o: number) => number} read
+   * @param {number} size
+   */
+  #next(read, size) {
+    const v = read(this.bytes, this.offset);
+    this.offset += size;
     return v;
+  }
+  u8() {
+    return this.#next(u8, 1);
   }
   i8() {
-    const v = i8(this.bytes, this.offset);
-    this.offset += 1;
-    return v;
+    return this.#next(i8, 1);
   }
   u16le() {
-    const v = u16le(this.bytes, this.offset);
-    this.offset += 2;
-    return v;
+    return this.#next(u16le, 2);
   }
   u16be() {
-    const v = u16be(this.bytes, this.offset);
-    this.offset += 2;
-    return v;
+    return this.#next(u16be, 2);
   }
   i16le() {
-    const v = i16le(this.bytes, this.offset);
-    this.offset += 2;
-    return v;
+    return this.#next(i16le, 2);
   }
   i16be() {
-    const v = i16be(this.bytes, this.offset);
-    this.offset += 2;
-    return v;
+    return this.#next(i16be, 2);
   }
   u32le() {
-    const v = u32le(this.bytes, this.offset);
-    this.offset += 4;
-    return v;
+    return this.#next(u32le, 4);
   }
   u32be() {
-    const v = u32be(this.bytes, this.offset);
-    this.offset += 4;
-    return v;
+    return this.#next(u32be, 4);
   }
   i32le() {
-    const v = i32le(this.bytes, this.offset);
-    this.offset += 4;
-    return v;
+    return this.#next(i32le, 4);
   }
   i32be() {
-    const v = i32be(this.bytes, this.offset);
-    this.offset += 4;
-    return v;
+    return this.#next(i32be, 4);
   }
   /** @param {number} n */
   take(n) {

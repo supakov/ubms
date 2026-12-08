@@ -1,6 +1,9 @@
-import { BaseDriver, msg, alarm, fieldMap, SEVERITY_ORDER } from '@ubms/bms-core';
+import { msg, alarm, fieldMap } from '@ubms/bms-core';
 import { FrameChannel, sleep, equals, u16le } from '@ubms/transport';
-import { alarmsFromBits } from '../common/util.js';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { alarmsFromBits, errorText, isSerialLink, isTimeout, mostSevere } from '../common/util.js';
 import {
   ABSENT_TEMPERATURE,
   ADDR,
@@ -85,17 +88,8 @@ import { createAntSimulator } from './simulator.js';
 
 export const ANT_VENDOR = 'ANT BMS';
 
-/** Labels of the NTC probes (literal for the translation checker). */
-const NTC_LABELS = [
-  msg('Temperature 1'),
-  msg('Temperature 2'),
-  msg('Temperature 3'),
-  msg('Temperature 4'),
-  msg('Temperature 5'),
-  msg('Temperature 6'),
-  msg('Temperature 7'),
-  msg('Temperature 8'),
-];
+/** Labels of the eight NTC probes; a further probe is labelled "Temperature". */
+const NTC_LABELS = TEMP_LABELS.slice(0, 8);
 
 /**
  * Negate a device value (ANT reports current and power positive while discharging) without
@@ -118,12 +112,6 @@ const maskBits = (mask, count) => Array.from({ length: count }, (_, i) => i < 32
  */
 const codeLabel = (table, code) => table[code] ?? String(code);
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-
-/** @param {import('@ubms/transport').Link} link */
-const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
-
 /**
  * `alarmsFromBits` for a 64 bit mask stored as two u32 words; bit numbers in `table` are absolute.
  * @param {number} lo bits 0..31
@@ -139,22 +127,6 @@ function alarms64(lo, hi, table, prefix) {
     ...alarmsFromBits(lo, low, prefix),
     ...alarmsFromBits(hi, high, prefix).map((a) => ({ ...a, source: `${prefix} ${Number(String(a.source).slice(prefix.length + 1)) + 32}` })),
   ];
-}
-
-/**
- * Keep one alarm per id, the most severe one (a protection bit and its pre-warning bit often
- * fire together).
- * @param {AlarmState[]} alarms
- */
-function mostSevere(alarms) {
-  /** @type {Map<string, AlarmState>} */
-  const best = new Map();
-  const rank = (/** @type {AlarmState} */ a) => /** @type {Record<string, number>} */ (SEVERITY_ORDER)[a.severity ?? 'warning'] ?? 9;
-  for (const a of alarms) {
-    const prev = best.get(a.id);
-    if (!prev || rank(a) < rank(prev)) best.set(a.id, a);
-  }
-  return [...best.values()];
 }
 
 /**
@@ -412,7 +384,7 @@ const LOW_LEVEL_PASSWORDS = [ADDR.PASSWORD_L1, ADDR.PASSWORD_L2, ADDR.PASSWORD_L
 /** @param {number} address password address @returns {number} permission level it belongs to */
 const passwordLevel = (address) => (address === ADDR.PASSWORD_L5 ? 5 : LOW_LEVEL_PASSWORDS.indexOf(address) + 1);
 
-export class AntDriver extends BaseDriver {
+export class AntDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -441,10 +413,6 @@ export class AntDriver extends BaseDriver {
   /** @returns {import('@ubms/bms-core/driver').DriverCapabilities} */
   get capabilities() {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 1000, minPollIntervalMs: 500 };
-  }
-
-  getSettingsSchema() {
-    return this.schema;
   }
 
   /**
@@ -754,9 +722,7 @@ export class AntDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action');
     const meta = f.meta ?? {};
     if (meta.kind === 'local') {
       this.password = checkPassword(value, 'new');
@@ -810,15 +776,10 @@ export class AntDriver extends BaseDriver {
       try {
         await this.#control(action, { timeout: 1500, retries: 0 });
       } catch (err) {
-        if (!mayNotAnswer || /** @type {any} */ (err)?.code !== 'TIMEOUT') throw err;
+        if (!mayNotAnswer || !isTimeout(err)) throw err;
         this.log?.event(`ANT ${CONTROL_NAMES[action]}: no acknowledgement, the BMS may be restarting`);
       }
     });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
@@ -826,7 +787,7 @@ export class AntDriver extends BaseDriver {
 // ANT_OLD driver
 // ---------------------------------------------------------------------------------------------
 
-export class AntLegacyDriver extends BaseDriver {
+export class AntLegacyDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -860,10 +821,6 @@ export class AntLegacyDriver extends BaseDriver {
   get capabilities() {
     // ESPHome polls old boards every 5 s; one second is the fastest rate used here.
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
-  }
-
-  getSettingsSchema() {
-    return this.schema;
   }
 
   /**
@@ -1058,9 +1015,7 @@ export class AntLegacyDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action');
     if (f.meta?.kind === 'local') {
       this.password = checkPassword(value, 'old');
       if (this.ctx.options) this.ctx.options.antLegacyPassword = this.password;
@@ -1079,34 +1034,24 @@ export class AntLegacyDriver extends BaseDriver {
     if (!f || f.meta?.kind !== 'old-action') throw new Error(msg('Unknown action'));
     await this.channel.exclusive(() => this.#command(f.meta.address, 0));
   }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Definitions
 // ---------------------------------------------------------------------------------------------
 
-/** GATT profile (spec 2.1): service FFE0, FFE1 for requests and notifications, 20 byte writes. */
-const bleProfile = (/** @type {string} */ id) => ({
-  id,
-  label: 'FFE0/FFE1',
-  service: 0xffe0,
-  notify: 0xffe1,
-  write: 0xffe1,
-  // Prefer write without response; the transport falls back to write with response (spec 2.1).
-  writeMode: /** @type {const} */ ('without-response'),
-  chunkSize: 20,
-});
+/**
+ * GATT profile (spec 2.1): service FFE0, FFE1 for requests and notifications, 20 byte writes.
+ * Write without response is preferred; the transport falls back to write with response.
+ * @param {string} id
+ */
+const bleProfile = (id) => gattProfile(id, 'FFE0/FFE1', [0xffe0, 0xffe1, 0xffe1], 'without-response');
 
-/** UART profiles (spec 2.2): 19200 8N1 used by every implementation, 9600 in vendor documents. */
-const serialProfiles = (/** @type {string} */ prefix) => [
-  { id: `${prefix}-19200`, label: 'UART 19200 8N1', baudRate: 19200, dataBits: /** @type {const} */ (8), stopBits: /** @type {const} */ (1), parity: /** @type {const} */ ('none') },
-  { id: `${prefix}-9600`, label: 'UART 9600 8N1', baudRate: 9600, dataBits: /** @type {const} */ (8), stopBits: /** @type {const} */ (1), parity: /** @type {const} */ ('none') },
-];
+/**
+ * UART profiles (spec 2.2): 19200 8N1 used by every implementation, 9600 in vendor documents.
+ * @param {string} prefix
+ */
+const serialProfiles = (prefix) => [serialProfile(`${prefix}-19200`, 'UART 19200 8N1', 19200), serialProfile(`${prefix}-9600`, 'UART 9600 8N1', 9600)];
 
 const SERIAL_NOTE = msg('3.3 V TTL UART on the 4 pin Comm connector. VCC must be connected, otherwise the BMS does not answer.');
 

@@ -1,5 +1,6 @@
 import { sum8, u16le, xor8 } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
+import { extremes, replier, serve } from '../common/sim.js';
 import { every, r } from '../common/util.js';
 import {
   COMMAND,
@@ -203,17 +204,12 @@ export function createNeeySimulator(link, opts = {}) {
     return Array.from({ length: MAX_CELLS }, (_, i) => (i < n ? wired[i] ?? 0 : 0));
   };
 
-  /** @param {number[]} cells */
-  const extremes = (cells) => {
-    let min = 0;
-    let max = 0;
-    cells.forEach((v, i) => {
-      if (v < cells[min]) min = i;
-      if (v > cells[max]) max = i;
-    });
-    state.minIndex = min;
-    state.maxIndex = max;
-    return cells.length ? cells[max] - cells[min] : 0;
+  /** Note the indexes of the lowest and highest cell; the difference. @param {number[]} cells */
+  const updateIndexes = (cells) => {
+    const e = extremes(cells);
+    state.minIndex = e.minIndex;
+    state.maxIndex = e.maxIndex;
+    return cells.length ? e.max - e.min : 0;
   };
 
   /** Advance the simulation. @param {number} dt seconds */
@@ -222,7 +218,7 @@ export function createNeeySimulator(link, opts = {}) {
     state.uptime += dt;
     const n = Math.min(settings.cellCount, sim.cellCount);
     const cells = sim.cellVoltages().slice(0, n);
-    const delta = extremes(cells);
+    const delta = updateIndexes(cells);
     const min = Math.min(...cells);
     const max = Math.max(...cells);
     let status = STATUS.BALANCING_FINISHED;
@@ -256,7 +252,7 @@ export function createNeeySimulator(link, opts = {}) {
     const n = Math.min(settings.cellCount, MAX_CELLS);
     const cells = cellSlots.slice(0, n);
     const sum = cells.reduce((a, b) => a + b, 0);
-    extremes(cells);
+    const delta = updateIndexes(cells);
     const board = r((sim.temps[0] ?? sim.ambient) + 2 + (Math.abs(state.current) / Math.max(1, rating)) * 12, 2);
     const unused = opts.unusedSlotBits === false || n >= MAX_CELLS ? 0 : 0xffffff & ~((1 << n) - 1);
     state.frameCounter = (state.frameCounter + 1) % 255;
@@ -268,7 +264,7 @@ export function createNeeySimulator(link, opts = {}) {
         resistanceSlots: leads,
         totalVoltage: sum,
         cellVoltageAverage: n ? sum / n : 0,
-        cellVoltageDelta: n ? Math.max(...cells) - Math.min(...cells) : 0,
+        cellVoltageDelta: delta,
         cellVoltageMaxIndex: state.maxIndex,
         cellVoltageMinIndex: state.minIndex,
         operationStatus: state.status,
@@ -291,16 +287,7 @@ export function createNeeySimulator(link, opts = {}) {
     );
   };
 
-  /** @param {Uint8Array} bytes @param {number} [delay] */
-  const reply = (bytes, delay = answerDelayMs) => {
-    const send = () => {
-      if (link.isOpen) link.write(bytes).catch(() => {});
-    };
-    if (delay > 0) {
-      const t = setTimeout(send, delay);
-      /** @type {any} */ (t).unref?.();
-    } else send();
-  };
+  const reply = replier(link, answerDelayMs);
 
   /** @type {(() => void) | null} */
   let streamTimer = null;
@@ -443,9 +430,7 @@ export function createNeeySimulator(link, opts = {}) {
     });
 
   step(0);
-  const assembler = createRequestAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
+  const stopServing = serve(link, createRequestAssembler({ onFrame: handle }), step, stepMs);
   if (state.streaming) startStream();
 
   return {
@@ -468,8 +453,7 @@ export function createNeeySimulator(link, opts = {}) {
     frames: { deviceInfo, settings: settingsFrame, cellInfo },
     stop() {
       haltStream();
-      stopTimer();
-      off();
+      stopServing();
     },
   };
 }

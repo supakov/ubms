@@ -1,4 +1,6 @@
 import { field, buildSchema, relation, msg, round } from '@ubms/bms-core';
+import { asciiField } from '../common/util.js';
+import { PROT_ABOVE_REC, PROT_BELOW_REC, REC_ABOVE_PROT, REC_BELOW_PROT, allOf } from '../common/validators.js';
 import { CONTROL, OLD_CONTROL, ADDR, DEFAULT_PASSWORD_L5, OLD_CAPTURED_PASSWORD } from './protocol.js';
 
 /**
@@ -44,10 +46,6 @@ const MOS_SWITCH_NOTE = msg(
   'Off only after an off command. While a protection or a full battery holds the MOSFET off, the switch stays On, because the BMS turns the MOSFET back on by itself. The overview shows the actual MOSFET state.',
 );
 
-const PROT_ABOVE_REC = msg('Protection must be above its recovery value');
-const REC_BELOW_PROT = msg('Recovery must be below protection');
-const PROT_BELOW_REC = msg('Protection must be below its recovery value');
-const REC_ABOVE_PROT = msg('Recovery must be above protection');
 const L2_ABOVE_L1 = msg('Level 2 must be above level 1');
 const L1_BELOW_L2 = msg('Level 1 must be below level 2');
 const L2_BELOW_L1 = msg('Level 2 must be below level 1');
@@ -62,17 +60,6 @@ const START_NOT_ABOVE_LIMIT = msg('Start voltage must not exceed the limit volta
 const LIMIT_NOT_BELOW_START = msg('Limit voltage must not be below the start voltage');
 const SOC2_NOT_ABOVE_SOC1 = msg('Level 2 must not exceed level 1');
 const SOC1_NOT_BELOW_SOC2 = msg('Level 1 must not be below level 2');
-
-/** @param {...((values: Record<string, any>) => string | null)} checks */
-function all(...checks) {
-  return (/** @type {Record<string, any>} */ values) => {
-    for (const c of checks) {
-      const e = c(values);
-      if (e) return e;
-    }
-    return null;
-  };
-}
 
 /**
  * Temperature registers (block 56): documented by the 2024 app map only, but the values read
@@ -188,13 +175,13 @@ export function buildAntSchema({ serial = false } = {}) {
     // Cell voltage (block 0, spec 7.1: E B Y C, values seen in captures).
     reg('cell.ovp', { address: 0, scale: 0.001 }, {
       ...CELL_V,
-      validate: all(relation('cell.ovp', '>', 'cell.ovpr', PROT_ABOVE_REC), relation('cell.ovp', '<', 'ant.cell_ovp2', L1_BELOW_L2)),
+      validate: allOf(relation('cell.ovp', '>', 'cell.ovpr', PROT_ABOVE_REC), relation('cell.ovp', '<', 'ant.cell_ovp2', L1_BELOW_L2)),
     }),
     reg('cell.ovpr', { address: 2, scale: 0.001 }, { ...CELL_V, validate: relation('cell.ovpr', '<', 'cell.ovp', REC_BELOW_PROT) }),
     reg('ant.cell_ovp2', { address: 4, scale: 0.001 }, {
       ...cellV(msg('Cell overvoltage protection, level 2')),
       advanced: true,
-      validate: all(relation('ant.cell_ovp2', '>', 'cell.ovp', L2_ABOVE_L1), relation('ant.cell_ovp2', '>', 'ant.cell_ovpr2', PROT_ABOVE_REC)),
+      validate: allOf(relation('ant.cell_ovp2', '>', 'cell.ovp', L2_ABOVE_L1), relation('ant.cell_ovp2', '>', 'ant.cell_ovpr2', PROT_ABOVE_REC)),
     }),
     reg('ant.cell_ovpr2', { address: 6, scale: 0.001 }, {
       ...cellV(msg('Cell overvoltage recovery, level 2')),
@@ -203,13 +190,13 @@ export function buildAntSchema({ serial = false } = {}) {
     }),
     reg('cell.uvp', { address: 12, scale: 0.001 }, {
       ...CELL_V,
-      validate: all(relation('cell.uvp', '<', 'cell.uvpr', PROT_BELOW_REC), relation('cell.uvp', '>', 'ant.cell_uvp2', L1_ABOVE_L2)),
+      validate: allOf(relation('cell.uvp', '<', 'cell.uvpr', PROT_BELOW_REC), relation('cell.uvp', '>', 'ant.cell_uvp2', L1_ABOVE_L2)),
     }),
     reg('cell.uvpr', { address: 14, scale: 0.001 }, { ...CELL_V, validate: relation('cell.uvpr', '>', 'cell.uvp', REC_ABOVE_PROT) }),
     reg('ant.cell_uvp2', { address: 16, scale: 0.001 }, {
       ...cellV(msg('Cell undervoltage protection, level 2')),
       advanced: true,
-      validate: all(relation('ant.cell_uvp2', '<', 'cell.uvp', L2_BELOW_L1), relation('ant.cell_uvp2', '<', 'ant.cell_uvpr2', PROT_BELOW_REC)),
+      validate: allOf(relation('ant.cell_uvp2', '<', 'cell.uvp', L2_BELOW_L1), relation('ant.cell_uvp2', '<', 'ant.cell_uvpr2', PROT_BELOW_REC)),
     }),
     reg('ant.cell_uvpr2', { address: 18, scale: 0.001 }, {
       ...cellV(msg('Cell undervoltage recovery, level 2')),
@@ -529,12 +516,6 @@ export function rawToValue(meta, raw, decimals = 3) {
 }
 
 /**
- * Raw register value for an engineering value. Throws when the value cannot be encoded.
- * @param {RegisterMeta} meta
- * @param {number} value
- * @returns {number}
- */
-/**
  * NUL padded ASCII bytes of a text register (battery ID). Printable ASCII only, at most the
  * register size.
  * @param {RegisterMeta} meta
@@ -586,12 +567,7 @@ export function decodeField(f, image, ctx = {}) {
       if (b === undefined) return undefined;
       bytes.push(b);
     }
-    let s = '';
-    for (const b of bytes) {
-      if (b === 0x00 || b === 0xff) break;
-      if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
-    }
-    return s.trim();
+    return asciiField(bytes);
   }
   const raw = rawRegister(image, meta.address, meta.size ?? 2);
   if (raw === undefined) return undefined;

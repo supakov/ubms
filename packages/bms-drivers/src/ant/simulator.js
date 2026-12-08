@@ -1,6 +1,6 @@
 import { u16le, setU16le, setU32le } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
-import { every } from '../common/util.js';
+import { serve } from '../common/sim.js';
 import {
   ABSENT_TEMPERATURE,
   ADDR,
@@ -473,34 +473,25 @@ export function createAntSimulator(device, opts = {}) {
     }
   };
 
-  const assembler = createRequestAssembler({ onFrame: handle });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const tickMs = opts.tickMs ?? 1000;
-  const stopTimer =
-    tickMs > 0
-      ? every(() => {
-          const dt = tickMs / 1000;
-          battery.step(dt);
-          const i = battery.current;
-          if (i > 0) {
-            state.totals.chargeAh += (i * dt) / 3600;
-            state.totals.chargeS += dt;
-          } else if (i < 0) {
-            state.totals.dischargeAh += (-i * dt) / 3600;
-            state.totals.dischargeS += dt;
-          }
-        }, tickMs)
-      : () => {};
+  /** @param {number} dt */
+  const step = (dt) => {
+    battery.step(dt);
+    const i = battery.current;
+    if (i > 0) {
+      state.totals.chargeAh += (i * dt) / 3600;
+      state.totals.chargeS += dt;
+    } else if (i < 0) {
+      state.totals.dischargeAh += (-i * dt) / 3600;
+      state.totals.dischargeS += dt;
+    }
+  };
 
   return {
     battery,
     registers: regs,
     state,
     received,
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop: serve(device, createRequestAssembler({ onFrame: handle }), step, opts.tickMs ?? 1000),
   };
 }
 
@@ -600,18 +591,11 @@ export function createAntLegacySimulator(device, opts = {}) {
     send(device, frame);
   };
 
-  const assembler = createRequestAssembler({ onFrame: handle });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const tickMs = opts.tickMs ?? 1000;
-  const stopTimer = tickMs > 0 ? every(() => battery.step(tickMs / 1000), tickMs) : () => {};
   return {
     battery,
     params,
     state,
     received,
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop: serve(device, createRequestAssembler({ onFrame: handle }), (dt) => battery.step(dt), opts.tickMs ?? 1000),
   };
 }

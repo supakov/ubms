@@ -157,6 +157,24 @@ export function validateValue(f, value) {
   return null;
 }
 
+/** Messages of the `validate` or `warn` (`key`) checks of every field, by field id. */
+function collect(schema, values, key) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const g of schema.groups) {
+    for (const f of g.fields) {
+      if (!f[key]) continue;
+      try {
+        const m = f[key](values);
+        if (m) out[f.id] = m;
+      } catch {
+        /* a broken check must not block the form */
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Cross-field validation for a full value set (current values with pending edits applied).
  * @param {SettingsSchema} schema
@@ -164,20 +182,7 @@ export function validateValue(f, value) {
  * @returns {Record<string, string>} field id to English message
  */
 export function validateAll(schema, values) {
-  /** @type {Record<string, string>} */
-  const errors = {};
-  for (const g of schema.groups) {
-    for (const f of g.fields) {
-      if (!f.validate) continue;
-      try {
-        const m = f.validate(values);
-        if (m) errors[f.id] = m;
-      } catch {
-        /* a broken validator must not block the form */
-      }
-    }
-  }
-  return errors;
+  return collect(schema, values, 'validate');
 }
 
 /**
@@ -187,20 +192,7 @@ export function validateAll(schema, values) {
  * @returns {Record<string, string>} field id to English message
  */
 export function warnAll(schema, values) {
-  /** @type {Record<string, string>} */
-  const warnings = {};
-  for (const g of schema.groups) {
-    for (const f of g.fields) {
-      if (!f.warn) continue;
-      try {
-        const m = f.warn(values);
-        if (m) warnings[f.id] = m;
-      } catch {
-        /* a broken check must not block the form */
-      }
-    }
-  }
-  return warnings;
+  return collect(schema, values, 'warn');
 }
 
 /**

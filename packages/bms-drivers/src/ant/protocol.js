@@ -18,6 +18,7 @@ import {
   setU32be,
 } from '@ubms/transport';
 import { msg } from '@ubms/bms-core';
+import { asciiField, h2 } from '../common/util.js';
 
 /**
  * ANT BMS protocol, pure functions without I/O. Specification: docs/protocols/ant.md.
@@ -415,23 +416,6 @@ function extraFields(f) {
     out.extraGroup = d[2];
   }
   return out;
-}
-
-/**
- * ASCII text of a NUL padded field. Stops at NUL or 0xFF (unconfigured), drops other control
- * characters and trims.
- * @param {ArrayLike<number>} bytes
- * @param {number} [offset]
- * @param {number} [length]
- */
-export function asciiField(bytes, offset = 0, length = bytes.length - offset) {
-  let s = '';
-  for (let i = offset; i < offset + length && i < bytes.length; i++) {
-    const b = bytes[i];
-    if (b === 0x00 || b === 0xff) break;
-    if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
-  }
-  return s.trim();
 }
 
 /**
@@ -1292,9 +1276,6 @@ export function createRequestAssembler({ onFrame, onDiscard }) {
 // ---------------------------------------------------------------------------------------------
 // Protocol log descriptions
 // ---------------------------------------------------------------------------------------------
-
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
 
 /**
  * @param {Uint8Array} frame

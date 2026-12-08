@@ -1,22 +1,11 @@
-import { BaseDriver, alarm, buildSchema, cellStats, field, fieldMap, msg } from '@ubms/bms-core';
+import { alarm, buildSchema, cellStats, field, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
-import { JK_VENDOR, JkBleDriver, deviceInfoModel, jk04Snapshot } from './driver.js';
-import {
-  DATA_FRAME_LENGTH,
-  FRAME_TYPE,
-  JK04_SETTINGS_LAYOUT,
-  VARIANT,
-  describe,
-  deviceInfoRequest,
-  isDataFrameOfType,
-  looksLikeJk04CellInfo,
-  looksLikeJk04Settings,
-  parseDeviceInfo,
-  parseJk04Settings,
-  settingsRequest,
-  softwareMajor,
-} from './protocol.js';
-import { JK04_START_VOLTAGE_READ_ONLY, decodeJkSettings } from './settings.js';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { serialProfile } from '../common/links.js';
+import { compact, errorText } from '../common/util.js';
+import { JK_BLE_PROFILE, JK_VENDOR, JkBleDriver, deviceInfoModel, jk04Snapshot, logNames, paced, writeAnswer } from './driver.js';
+import { VARIANT, looksLikeJk04CellInfo, looksLikeJk04Settings, parseDeviceInfo, parseJk04Settings, softwareMajor } from './protocol.js';
+import { JK04_START_VOLTAGE_READ_ONLY, decodeJkSettings, jk04Field, jk04VoltageReference } from './settings.js';
 import {
   BAL_CMD,
   BAL_DEFAULT_ADDRESS,
@@ -70,26 +59,6 @@ const RS485_MAX_CURRENT = msg(
 );
 const NOT_APPLIED = msg('The balancer answered with its previous value, so the new value was not applied.');
 const IMPLAUSIBLE = msg('The balancer sent implausible data');
-
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-
-/** Sleep until a point in time (no-op when it has passed). @param {number} at epoch ms */
-const waitUntil = (at) => {
-  const ms = at - Date.now();
-  return ms > 0 ? sleep(ms) : Promise.resolve();
-};
-
-/**
- * Drop undefined properties.
- * @template {Record<string, any>} T
- * @param {T} o
- * @returns {T}
- */
-function compact(o) {
-  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
-  return o;
-}
 
 // ---------------------------------------------------------------------------------------------
 // Snapshot mapping
@@ -243,41 +212,14 @@ export function balancerRs485Info(st) {
  * @returns {SettingsSchema}
  */
 export function buildJk04BalancerSchema({ maxCurrent } = {}) {
-  /** @param {string} name */
-  const layout = (name) => /** @type {(typeof JK04_SETTINGS_LAYOUT)[number]} */ (JK04_SETTINGS_LAYOUT.find((s) => s.name === name));
-  /**
-   * @param {string} id
-   * @param {string} name
-   * @param {Partial<SettingField>} [props]
-   */
-  const w = (id, name, props = {}) => {
-    const s = layout(name);
-    return field(id, { ...props, meta: { kind: 'reg', source: 'settings', name, scale: 1, write: { link: 'ble', register: s.register, length: s.length, float: s.type === 'f32' } } });
-  };
-  /**
-   * @param {string} id
-   * @param {string} name
-   * @param {Partial<SettingField>} [props]
-   */
-  const ro = (id, name, props = {}) => field(id, { ...props, readOnly: true, meta: { kind: 'reg', source: 'settings', name } });
   return buildSchema([
-    w('switch.balance', 'balancerSwitch'),
-    w('balance.trigger_delta', 'balanceTriggerVoltage', { min: 0.002, max: 1 }),
-    w('balance.max_current', 'maxBalanceCurrent', { decimals: 2, min: 0.1, max: maxCurrent ?? 10 }),
-    ro('balance.start_voltage', 'balanceStartVoltage', { description: JK04_START_VOLTAGE_READ_ONLY }),
-    w('cell.power_off_voltage', 'powerOffVoltage', { min: 2, max: 3.7 }),
-    w('system.cell_count', 'cellCount', { min: 2, max: 24, step: 1, danger: true, description: CELL_COUNT }),
-    w('jk.voltage_reference', 'voltageCalibration', {
-      label: msg('Voltage reference'),
-      group: 'calibration',
-      unit: 'V',
-      decimals: 4,
-      min: 2.8,
-      max: 3.2,
-      danger: true,
-      advanced: true,
-      description: msg('ADC reference of the balancer (about 3.03 V); it scales every voltage reading.'),
-    }),
+    jk04Field('switch.balance', 'balancerSwitch'),
+    jk04Field('balance.trigger_delta', 'balanceTriggerVoltage', { min: 0.002, max: 1 }),
+    jk04Field('balance.max_current', 'maxBalanceCurrent', { decimals: 2, min: 0.1, max: maxCurrent ?? 10 }),
+    field('balance.start_voltage', { description: JK04_START_VOLTAGE_READ_ONLY, readOnly: true, meta: { kind: 'reg', source: 'settings', name: 'balanceStartVoltage' } }),
+    jk04Field('cell.power_off_voltage', 'powerOffVoltage', { min: 2, max: 3.7 }),
+    jk04Field('system.cell_count', 'cellCount', { min: 2, max: 24, step: 1, danger: true, description: CELL_COUNT }),
+    jk04VoltageReference(),
   ]);
 }
 
@@ -364,12 +306,10 @@ export class JkBalancerBleDriver extends JkBleDriver {
     // than `jk-ble` keeps the extra wait small for devices that do not answer at all.
     const attempt = Math.max(500, Math.min(1000, Math.floor(timeout / 2)));
     await sleep(BLE_SETTLE_MS);
-    const infoRequest = deviceInfoRequest();
-    const di = describe(infoRequest);
     /** @type {Uint8Array} */
     let frame;
     try {
-      frame = await this.channel.request(infoRequest, { match: isDataFrameOfType(FRAME_TYPE.DEVICE_INFO), timeout: attempt, retries: 1, name: di?.name, decode: di?.decode });
+      frame = await this.channel.exclusive(() => this.requestDeviceInfo(attempt));
     } catch {
       return null;
     }
@@ -378,27 +318,9 @@ export class JkBalancerBleDriver extends JkBleDriver {
     this.deviceFrame = frame;
     this.firmwareMajor = softwareMajor(d.softwareVersion);
 
-    const request = settingsRequest();
-    const ds = describe(request);
-    this.lastSettingsRequestAt = Date.now();
-    this.lastTriggerAt = this.lastSettingsRequestAt;
-    this.streamSince = this.lastSettingsRequestAt;
-    /** @type {Uint8Array[]} */
-    let frames;
-    try {
-      frames = await this.channel.requestMany(request, {
-        match: (f) => f.length === DATA_FRAME_LENGTH && (f[4] === FRAME_TYPE.SETTINGS || f[4] === FRAME_TYPE.CELL_INFO),
-        until: (fs) => fs.some((f) => f[4] === FRAME_TYPE.CELL_INFO),
-        timeout: Math.max(2000, timeout),
-        partialOnTimeout: true,
-        name: ds?.name,
-        decode: ds?.decode,
-      });
-    } catch {
-      return null;
-    }
-    const cell = frames.find((f) => f[4] === FRAME_TYPE.CELL_INFO);
-    const settings = frames.find((f) => f[4] === FRAME_TYPE.SETTINGS);
+    const got = await this.requestStream(Math.max(2000, timeout));
+    if (!got) return null;
+    const { cell, settings } = got;
     const jk04 = cell ? looksLikeJk04CellInfo(cell) : !!settings && looksLikeJk04Settings(settings);
     if (!jk04) {
       this.log?.event(`JK ${d.model || 'device'}: no JK04 balancer data, left to the JK BMS driver`);
@@ -433,7 +355,7 @@ const RS485_TIMEOUT_MS = 1000;
 /** Pause between commands (not documented; one byte time at 9600 baud is about 1 ms). */
 const RS485_GAP_MS = 50;
 
-export class JkBalancerRs485Driver extends BaseDriver {
+export class JkBalancerRs485Driver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -457,10 +379,6 @@ export class JkBalancerRs485Driver extends BaseDriver {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   /**
    * One command and its 74 byte answer (same address and command code, spec 3.4 step 2). Only
    * call inside `channel.exclusive`.
@@ -468,15 +386,11 @@ export class JkBalancerRs485Driver extends BaseDriver {
    * @param {number} value raw u16
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
-  async #command(command, value, { timeout = RS485_TIMEOUT_MS, retries = 0 } = {}) {
-    await waitUntil(this.lastIoAt + RS485_GAP_MS);
-    const bytes = encodeBalancerRequest(this.address, command, value);
-    const d = describeBalancer(bytes);
-    try {
-      return await this.channel.requestUnqueued(bytes, { match: (f) => f[2] === this.address && f[3] === command, timeout, retries, name: d?.name, decode: d?.decode });
-    } finally {
-      this.lastIoAt = Date.now();
-    }
+  #command(command, value, { timeout = RS485_TIMEOUT_MS, retries = 0 } = {}) {
+    return paced(this, RS485_GAP_MS, () => {
+      const bytes = encodeBalancerRequest(this.address, command, value);
+      return this.channel.requestUnqueued(bytes, { match: (f) => f[2] === this.address && f[3] === command, timeout, retries, ...logNames(describeBalancer(bytes)) });
+    });
   }
 
   /**
@@ -541,22 +455,12 @@ export class JkBalancerRs485Driver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    const w = f.meta?.write;
-    if (f.readOnly || !w || w.link !== 'rs485') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.meta?.write?.link !== 'rs485');
     const raw = f.type === 'boolean' ? (value ? 1 : 0) : Math.round(Number(value) / f.meta.scale);
     if (!Number.isInteger(raw) || raw < 0 || raw > 0xffff) throw new Error(msg('Invalid value'));
     await this.channel.exclusive(async () => {
-      /** @type {Uint8Array} */
-      let answer;
-      try {
-        answer = await this.#command(w.command, raw);
-      } catch (err) {
-        if (/** @type {any} */ (err)?.code !== 'TIMEOUT') throw err;
-        this.log?.warn('JK balancer: no answer to the write; the read-back shows whether it was applied');
-        return;
-      }
+      const answer = await writeAnswer(this.#command(f.meta.write.command, raw), this.log, 'JK balancer: no answer to the write; the read-back shows whether it was applied');
+      if (!answer) return;
       const echo = parseBalancerWriteAnswer(answer).value;
       if (echo !== raw) {
         this.log?.warn(`JK balancer: wrote ${raw}, the balancer answered ${echo}`);
@@ -564,31 +468,11 @@ export class JkBalancerRs485Driver extends BaseDriver {
       }
     });
   }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Definitions
 // ---------------------------------------------------------------------------------------------
-
-/**
- * GATT profile of the JK04 balancers (spec 2.1): one FFE1 characteristic for writes and
- * notifications, write without response as the app does, 20 byte writes (the JK-B2A16S does not
- * negotiate the MTU).
- */
-const BLE_PROFILE = {
-  id: 'jk-ffe0',
-  label: 'FFE0/FFE1',
-  service: 0xffe0,
-  notify: 0xffe1,
-  write: 0xffe1,
-  writeMode: /** @type {const} */ ('without-response'),
-  chunkSize: 20,
-};
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const jkBalancerBleDefinition = {
@@ -602,7 +486,10 @@ export const jkBalancerBleDefinition = {
   ),
   links: {
     ble: {
-      profiles: [BLE_PROFILE],
+      // The GATT profile of `jk-ble` (spec 2.1): one FFE1 characteristic for writes and
+      // notifications, write without response, 20 byte writes (the JK-B2A16S does not negotiate
+      // the MTU).
+      profiles: [JK_BLE_PROFILE],
       // Advertised names are user defined: "BMS" on a JK-B2A16S, the model on a JK-B5A24S,
       // "Power Wall 1" on a JK-B2A24S (spec 2.1). Every name that ranks `jk-ble` ("JK-", "JK_")
       // ranks this driver equally, so the registration order runs the balancer probe first for
@@ -629,7 +516,7 @@ export const jkBalancerRs485Definition = {
   description: msg('JK active balancer with the RS485 option (JK-DZ11-B2A24S): cell voltages, balancing state and temperature; balancer switch, trigger voltage, maximum balance current and cell count.'),
   links: {
     serial: {
-      profiles: [{ id: 'jk-balancer-rs485-9600', label: 'RS485 9600 8N1', baudRate: 9600, dataBits: 8, stopBits: 1, parity: 'none' }],
+      profiles: [serialProfile('jk-balancer-rs485-9600', 'RS485 9600 8N1', 9600)],
       note: msg('3 pin RS485 port of the balancer: pin 1 A, pin 2 B, pin 3 GND; some units answer only with A and B swapped. Address 1 is used unless configured.'),
     },
   },

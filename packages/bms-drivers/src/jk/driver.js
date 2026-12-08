@@ -1,6 +1,9 @@
-import { BaseDriver, msg, fieldMap } from '@ubms/bms-core';
+import { msg, fieldMap } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
-import { alarmsFromBits, r, ymd } from '../common/util.js';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { alarmsFromBits, compact, errorText, h4, isTimeout, r, setBits, waitUntil, ymd } from '../common/util.js';
 import {
   DATA_FRAME_LENGTH,
   FRAME_TYPE,
@@ -62,9 +65,6 @@ import { createJkSimulator } from './simulator.js';
 
 export const JK_VENDOR = 'JK BMS';
 
-/** Labels of the battery temperature sensors (literal for the translation checker). */
-const TEMP_LABELS = [msg('Temperature 1'), msg('Temperature 2'), msg('Temperature 3'), msg('Temperature 4'), msg('Temperature 5')];
-
 /** Balancer action (C140 / C172, JK04 byte 220), spec 9.6. */
 const BALANCER_STATES = /** @type {Record<number, string>} */ ({ 0: msg('Off'), 1: msg('Charging balancer'), 2: msg('Discharging balancer') });
 /** Charge stage (C280, firmware 15 and later), spec 9.6. */
@@ -72,38 +72,48 @@ const CHARGE_STAGES = /** @type {Record<number, string>} */ ({ 0: msg('Bulk'), 1
 
 const VARIANT_UNCONFIRMED = msg('The protocol variant is not confirmed yet, so nothing is written. Wait for live data and try again.');
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-
-/** @param {number} v */
-const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
-
-/** Sleep until a point in time (no-op when it has passed). @param {number} at epoch ms */
-const waitUntil = (at) => {
-  const ms = at - Date.now();
-  return ms > 0 ? sleep(ms) : Promise.resolve();
-};
+/**
+ * Channel options that name an outgoing frame in the protocol log.
+ * @param {{ name: string, decode?: () => any } | null} d description of the frame
+ */
+export const logNames = (d) => ({ name: d?.name, decode: d?.decode });
 
 /**
- * Drop undefined properties.
- * @template {Record<string, any>} T
- * @param {T} o
- * @returns {T}
+ * Request of a serial driver of the family: it starts at least `gapMs` after the end of the
+ * previous request of the driver, whose end `lastIoAt` notes. Only call inside
+ * `channel.exclusive`.
+ * @template T
+ * @param {{ lastIoAt: number }} driver
+ * @param {number} gapMs
+ * @param {() => Promise<T>} request
+ * @returns {Promise<T>}
  */
-function compact(o) {
-  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
-  return o;
+export async function paced(driver, gapMs, request) {
+  await waitUntil(driver.lastIoAt + gapMs);
+  try {
+    return await request();
+  } finally {
+    driver.lastIoAt = Date.now();
+  }
 }
 
 /**
- * Cell numbers (1-based) of a bit mask, for display.
- * @param {number} mask
+ * Answer to a write. Without one in time the read-back shows whether the value was applied, so a
+ * timeout is only logged (`warning`) and gives null.
+ * @param {Promise<Uint8Array>} request
+ * @param {import('@ubms/transport').ProtocolLog | undefined} log
+ * @param {string} warning
+ * @returns {Promise<Uint8Array | null>}
  */
-const cellList = (mask) => {
-  const out = [];
-  for (let b = 0; b < 32; b++) if (((mask >>> b) & 1) === 1) out.push(b + 1);
-  return out.join(', ');
-};
+export async function writeAnswer(request, log, warning) {
+  try {
+    return await request;
+  } catch (err) {
+    if (!isTimeout(err)) throw err;
+    log?.warn(warning);
+    return null;
+  }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Snapshot and device info mapping
@@ -161,7 +171,7 @@ export function jk02Snapshot(c, { variant = VARIANT.JK02_32S, settings = null, f
     extra.dry1 = { label: msg('Dry contact 1 active'), value: (c.dryContactMask & 0x02) !== 0 };
     extra.dry2 = { label: msg('Dry contact 2 active'), value: (c.dryContactMask & 0x04) !== 0 };
   }
-  if (c.wireResistanceWarningMask) extra.wireWarning = { label: msg('Wire resistance warning on cells'), value: cellList(c.wireResistanceWarningMask) };
+  if (c.wireResistanceWarningMask) extra.wireWarning = { label: msg('Wire resistance warning on cells'), value: setBits(c.wireResistanceWarningMask).map((b) => b + 1).join(', ') };
   const timers = /** @type {Array<[string, string, string]>} */ ([
     ['timerChargeOcpRelease', 'releaseChargeOcp', msg('Charge overcurrent release in')],
     ['timerDischargeOcpRelease', 'releaseDischargeOcp', msg('Discharge overcurrent release in')],
@@ -334,7 +344,7 @@ const ACK_TIMEOUT_MS = 1500;
 /** True when a cell info frame decodes plausibly in the JK02_24S layout (spec 3.4 step 7). @param {Uint8Array} frame */
 const plausibleAs24s = (frame) => cellInfoProblem(parseCellInfo(frame, VARIANT.JK02_24S), VARIANT.JK02_24S) === null;
 
-export class JkBleDriver extends BaseDriver {
+export class JkBleDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -403,17 +413,49 @@ export class JkBleDriver extends BaseDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   #request(bytes, match, { timeout = 2000, retries = 1 } = {}) {
-    const d = describe(bytes, this.variant);
-    return this.channel.requestUnqueued(bytes, { match, timeout, retries, name: d?.name, decode: d?.decode });
+    return this.channel.requestUnqueued(bytes, { match, timeout, retries, ...logNames(describe(bytes, this.variant)) });
+  }
+
+  /**
+   * Device info request 0x97 with one retry, outside the channel queue (call inside
+   * `channel.exclusive`).
+   * @param {number} timeout per attempt
+   */
+  requestDeviceInfo(timeout) {
+    return this.#request(deviceInfoRequest(), isDataFrameOfType(FRAME_TYPE.DEVICE_INFO), { timeout, retries: 1 });
+  }
+
+  /**
+   * Settings request 0x96 and the frames up to the first cell info frame. Read only: 0x96 only
+   * answers and starts the stream (spec 11.3). Null when the request failed.
+   * @param {number} timeout
+   * @returns {Promise<{ cell?: Uint8Array, settings?: Uint8Array } | null>}
+   */
+  async requestStream(timeout) {
+    this.lastSettingsRequestAt = Date.now();
+    this.lastTriggerAt = this.lastSettingsRequestAt;
+    this.streamSince = this.lastSettingsRequestAt;
+    const bytes = settingsRequest();
+    try {
+      const frames = await this.channel.requestMany(bytes, {
+        match: (f) => f.length === DATA_FRAME_LENGTH && (f[4] === FRAME_TYPE.SETTINGS || f[4] === FRAME_TYPE.CELL_INFO),
+        until: (fs) => fs.some((f) => f[4] === FRAME_TYPE.CELL_INFO),
+        timeout,
+        partialOnTimeout: true,
+        ...logNames(describe(bytes)),
+      });
+      return { cell: frames.find((f) => f[4] === FRAME_TYPE.CELL_INFO), settings: frames.find((f) => f[4] === FRAME_TYPE.SETTINGS) };
+    } catch {
+      return null;
+    }
   }
 
   /** Settings request 0x96: answers a settings frame and (re)starts the cell info stream. */
   async #sendSettingsRequest() {
     const bytes = settingsRequest();
-    const d = describe(bytes, this.variant);
     this.lastSettingsRequestAt = Date.now();
     this.lastTriggerAt = this.lastSettingsRequestAt;
-    await this.channel.send(bytes, { name: d?.name, decode: d?.decode });
+    await this.channel.send(bytes, logNames(describe(bytes, this.variant)));
   }
 
   /** @param {Uint8Array} frame */
@@ -485,30 +527,11 @@ export class JkBleDriver extends BaseDriver {
    * @returns {Promise<string | undefined>}
    */
   async #detectFromData(timeout) {
-    this.lastSettingsRequestAt = Date.now();
-    this.lastTriggerAt = this.lastSettingsRequestAt;
-    this.streamSince = this.lastSettingsRequestAt;
-    /** @type {Uint8Array[]} */
-    let frames = [];
-    try {
-      const d = describe(settingsRequest());
-      frames = await this.channel.requestMany(settingsRequest(), {
-        match: (f) => f.length === DATA_FRAME_LENGTH && (f[4] === FRAME_TYPE.SETTINGS || f[4] === FRAME_TYPE.CELL_INFO),
-        until: (fs) => fs.some((f) => f[4] === FRAME_TYPE.CELL_INFO),
-        timeout,
-        partialOnTimeout: true,
-        name: d?.name,
-        decode: d?.decode,
-      });
-    } catch {
-      return undefined;
-    }
-    const cell = frames.find((f) => f[4] === FRAME_TYPE.CELL_INFO);
+    const { cell, settings } = (await this.requestStream(timeout)) ?? {};
     if (cell) {
       if (looksLikeJk04CellInfo(cell)) return VARIANT.JK04;
       return this.firmwareMajor < 11 && plausibleAs24s(cell) ? VARIANT.JK02_24S : undefined;
     }
-    const settings = frames.find((f) => f[4] === FRAME_TYPE.SETTINGS);
     if (settings && looksLikeJk04Settings(settings)) return VARIANT.JK04;
     return undefined;
   }
@@ -525,7 +548,7 @@ export class JkBleDriver extends BaseDriver {
     /** @type {Uint8Array} */
     let frame;
     try {
-      frame = await this.channel.exclusive(() => this.#request(deviceInfoRequest(), isDataFrameOfType(FRAME_TYPE.DEVICE_INFO), { timeout: attempt, retries: 1 }));
+      frame = await this.channel.exclusive(() => this.requestDeviceInfo(attempt));
     } catch {
       return null;
     }
@@ -587,7 +610,7 @@ export class JkBleDriver extends BaseDriver {
     let frame = this.deviceFrame;
     if (!frame) {
       try {
-        frame = await this.channel.exclusive(() => this.#request(deviceInfoRequest(), isDataFrameOfType(FRAME_TYPE.DEVICE_INFO), { timeout: 2000, retries: 1 }));
+        frame = await this.channel.exclusive(() => this.requestDeviceInfo(2000));
         this.deviceFrame = frame;
       } catch (err) {
         this.log?.warn(`JK device info: ${errorText(err)}`);
@@ -609,7 +632,7 @@ export class JkBleDriver extends BaseDriver {
       this.settingsFrame = await this.#request(settingsRequest(), isDataFrameOfType(FRAME_TYPE.SETTINGS), { timeout: 3000, retries: 1 });
       if (this.variant === VARIANT.JK02_32S) {
         try {
-          this.deviceFrame = await this.#request(deviceInfoRequest(), isDataFrameOfType(FRAME_TYPE.DEVICE_INFO), { timeout: 2000, retries: 1 });
+          this.deviceFrame = await this.requestDeviceInfo(2000);
         } catch (err) {
           this.log?.warn(`JK device info for settings: ${errorText(err)}`);
         }
@@ -622,17 +645,18 @@ export class JkBleDriver extends BaseDriver {
   }
 
   /**
-   * Write frame and wait for the ACK (spec 3.3). A missing ACK is only logged: the ACK does not
-   * prove that the value was applied anyway, the read-back does.
+   * Write frame after the settle time of the last settings request, its ACK (spec 3.3) and a
+   * settings frame refresh for the read-back (spec 4.2). A missing ACK is only logged: the ACK
+   * does not prove that the value was applied anyway, the read-back does.
    * @param {Uint8Array} bytes
    */
   async #write(bytes) {
-    try {
-      await this.#request(bytes, isAckFrame, { timeout: ACK_TIMEOUT_MS, retries: 0 });
-    } catch (err) {
-      if (/** @type {any} */ (err)?.code !== 'TIMEOUT') throw err;
-      this.log?.warn('JK: no ACK after the write; the read-back shows whether it was applied');
-    }
+    await this.channel.exclusive(async () => {
+      await waitUntil(this.lastSettingsRequestAt + WRITE_SETTLE_MS);
+      await writeAnswer(this.#request(bytes, isAckFrame, { timeout: ACK_TIMEOUT_MS, retries: 0 }), this.log, 'JK: no ACK after the write; the read-back shows whether it was applied');
+      this.lastWriteAt = Date.now();
+      this.refreshAt = this.lastWriteAt + READBACK_DELAY_MS;
+    });
   }
 
   /**
@@ -640,9 +664,7 @@ export class JkBleDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = fieldMap(this.getSettingsSchema()).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action', fieldMap(this.getSettingsSchema()));
     if (!this.variantConfirmed) throw new Error(VARIANT_UNCONFIRMED);
     if (f.meta?.guard) {
       const current = this.#settings()?.[f.meta.name];
@@ -650,13 +672,7 @@ export class JkBleDriver extends BaseDriver {
       const problem = guardProblem(f, current);
       if (problem) throw new Error(problem);
     }
-    const bytes = bleWriteFrame(f, value);
-    await this.channel.exclusive(async () => {
-      await waitUntil(this.lastSettingsRequestAt + WRITE_SETTLE_MS);
-      await this.#write(bytes);
-      this.lastWriteAt = Date.now();
-      this.refreshAt = this.lastWriteAt + READBACK_DELAY_MS;
-    });
+    await this.#write(bleWriteFrame(f, value));
   }
 
   /**
@@ -679,17 +695,11 @@ export class JkBleDriver extends BaseDriver {
     } else {
       bytes = encodeCommand(m.register);
     }
-    await this.channel.exclusive(async () => {
-      await waitUntil(this.lastSettingsRequestAt + WRITE_SETTLE_MS);
-      await this.#write(bytes);
-      this.lastWriteAt = Date.now();
-      this.refreshAt = this.lastWriteAt + READBACK_DELAY_MS;
-    });
+    await this.#write(bytes);
   }
 
   dispose() {
     this.offFrame();
-    this.channel.stop();
     super.dispose();
   }
 }
@@ -705,7 +715,7 @@ const PB_TIMEOUT_MS = 1000;
 /** Settings frame refresh for the snapshot (balancer switch, nominal capacity). */
 const PB_SETTINGS_REFRESH_MS = 30000;
 
-export class JkPbDriver extends BaseDriver {
+export class JkPbDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -757,31 +767,28 @@ export class JkPbDriver extends BaseDriver {
   async #trigger(register, { timeout = PB_TIMEOUT_MS, retries = 1 } = {}) {
     const type = PB_TRIGGER_TYPE[register];
     const bytes = pbTriggerRequest(this.address, register);
-    const d = describe(bytes);
     /** @param {Uint8Array} f */
     const own = (f) => isPbWriteAck(f, this.address, register) || isModbusException(f, this.address);
     /** @type {unknown} */
     let lastErr = new Error(msg('No response from the device'));
     for (let attempt = 0; attempt <= retries; attempt++) {
-      await waitUntil(this.lastIoAt + PB_GAP_MS);
       /** @type {Uint8Array[]} */
       let frames;
       try {
-        frames = await this.channel.requestManyUnqueued(bytes, {
-          // Answers of every address are kept: they separate the frames of the packs.
-          match: (f) => f.length === DATA_FRAME_LENGTH || f.length === 8 || f.length === 5,
-          until: (fs) => fs.some(own),
-          timeout,
-          partialOnTimeout: true,
-          name: d?.name,
-          decode: d?.decode,
-        });
+        frames = await paced(this, PB_GAP_MS, () =>
+          this.channel.requestManyUnqueued(bytes, {
+            // Answers of every address are kept: they separate the frames of the packs.
+            match: (f) => f.length === DATA_FRAME_LENGTH || f.length === 8 || f.length === 5,
+            until: (fs) => fs.some(own),
+            timeout,
+            partialOnTimeout: true,
+            ...logNames(describe(bytes)),
+          }),
+        );
       } catch (err) {
         lastErr = err;
-        if (/** @type {any} */ (err)?.code !== 'TIMEOUT') throw err;
+        if (!isTimeout(err)) throw err;
         continue;
-      } finally {
-        this.lastIoAt = Date.now();
       }
       const end = frames.findIndex(own);
       const answer = end >= 0 ? frames[end] : null;
@@ -821,22 +828,17 @@ export class JkPbDriver extends BaseDriver {
    * @param {number} register
    */
   async #writeRegister(bytes, register) {
-    await waitUntil(this.lastIoAt + PB_GAP_MS);
-    const d = describe(bytes);
-    try {
-      const answer = await this.channel.requestUnqueued(bytes, {
+    const answer = await paced(this, PB_GAP_MS, () =>
+      this.channel.requestUnqueued(bytes, {
         match: (f) => isPbWriteAck(f, this.address, register) || isModbusException(f, this.address),
         timeout: PB_TIMEOUT_MS,
         retries: 1,
-        name: d?.name,
-        decode: d?.decode,
-      });
-      if (isModbusException(answer, this.address)) {
-        this.log?.warn(`JK-PB: write of ${h4(register)} refused with Modbus exception ${answer[2]}`);
-        throw new Error(msg('The BMS refused the value'));
-      }
-    } finally {
-      this.lastIoAt = Date.now();
+        ...logNames(describe(bytes)),
+      }),
+    );
+    if (isModbusException(answer, this.address)) {
+      this.log?.warn(`JK-PB: write of ${h4(register)} refused with Modbus exception ${answer[2]}`);
+      throw new Error(msg('The BMS refused the value'));
     }
   }
 
@@ -937,9 +939,7 @@ export class JkPbDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = fieldMap(this.getSettingsSchema()).get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (x) => x.type === 'action', fieldMap(this.getSettingsSchema()));
     await this.channel.exclusive(async () => {
       const needsFrame = f.meta.write?.bit !== undefined || !!f.meta.guard;
       if (needsFrame) {
@@ -956,11 +956,6 @@ export class JkPbDriver extends BaseDriver {
       this.settingsAt = 0; // the next poll reads the settings frame again (switch states)
     });
   }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -970,7 +965,7 @@ export class JkPbDriver extends BaseDriver {
 /** At least 100 ms between packets (spec 2.2). */
 const UART_GAP_MS = 100;
 
-export class JkUartDriver extends BaseDriver {
+export class JkUartDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -991,25 +986,15 @@ export class JkUartDriver extends BaseDriver {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   /**
    * "Read all" request and reply (spec 4.4). Only call inside `channel.exclusive`.
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async #readAll({ timeout = 2000, retries = 1 } = {}) {
-    await waitUntil(this.lastIoAt + UART_GAP_MS);
     const bytes = uartReadAll();
-    const d = describe(bytes);
-    try {
-      const frame = await this.channel.requestUnqueued(bytes, { match: isUartReadReply, timeout, retries, name: d?.name, decode: d?.decode });
-      this.status = parseUartFrame(frame);
-      return this.status;
-    } finally {
-      this.lastIoAt = Date.now();
-    }
+    const frame = await paced(this, UART_GAP_MS, () => this.channel.requestUnqueued(bytes, { match: isUartReadReply, timeout, retries, ...logNames(describe(bytes)) }));
+    this.status = parseUartFrame(frame);
+    return this.status;
   }
 
   /**
@@ -1052,34 +1037,16 @@ export class JkUartDriver extends BaseDriver {
    * @param {any} value
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    const w = f.meta?.write;
-    if (f.readOnly || !w || w.link !== 'uart') throw new Error(msg('This value is read only'));
+    const w = this.writableField(id, (f) => f.meta?.write?.link !== 'uart').meta.write;
     const bytes = uartSwitchWrite(w.dataId, value ? 1 : 0);
-    const d = describe(bytes);
-    await this.channel.exclusive(async () => {
-      await waitUntil(this.lastIoAt + UART_GAP_MS);
-      try {
-        // The reply repeats the data id at byte 11 (spec 6.6); an adapter echo has source PC.
-        await this.channel.requestUnqueued(bytes, {
-          match: (fr) => fr[8] === UART_CMD.WRITE && fr[9] !== UART_SOURCE.PC && fr[11] === w.dataId,
-          timeout: 1500,
-          name: d?.name,
-          decode: d?.decode,
-        });
-      } catch (err) {
-        if (/** @type {any} */ (err)?.code !== 'TIMEOUT') throw err;
-        this.log?.warn('JK UART: no answer to the write; the read-back shows whether it was applied');
-      } finally {
-        this.lastIoAt = Date.now();
-      }
-    });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
+    // The reply repeats the data id at byte 11 (spec 6.6); an adapter echo has source PC.
+    const request = () =>
+      this.channel.requestUnqueued(bytes, {
+        match: (fr) => fr[8] === UART_CMD.WRITE && fr[9] !== UART_SOURCE.PC && fr[11] === w.dataId,
+        timeout: 1500,
+        ...logNames(describe(bytes)),
+      });
+    await this.channel.exclusive(() => writeAnswer(paced(this, UART_GAP_MS, request), this.log, 'JK UART: no answer to the write; the read-back shows whether it was applied'));
   }
 }
 
@@ -1091,15 +1058,7 @@ export class JkUartDriver extends BaseDriver {
  * GATT profile (spec 2.1): service FFE0, characteristic FFE1 for writes and notifications, write
  * without response as the official app does, 20 byte writes.
  */
-const BLE_PROFILE = {
-  id: 'jk-ffe0',
-  label: 'FFE0/FFE1',
-  service: 0xffe0,
-  notify: 0xffe1,
-  write: 0xffe1,
-  writeMode: /** @type {const} */ ('without-response'),
-  chunkSize: 20,
-};
+export const JK_BLE_PROFILE = gattProfile('jk-ffe0', 'FFE0/FFE1', [0xffe0, 0xffe1, 0xffe1], 'without-response');
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const jkBleDefinition = {
@@ -1111,7 +1070,7 @@ export const jkBleDefinition = {
   description: msg('JK BMS and JK-PB over Bluetooth (JK02 protocol, 24 and 32 cell layouts) and JK04 active balancers.'),
   links: {
     ble: {
-      profiles: [BLE_PROFILE],
+      profiles: [JK_BLE_PROFILE],
       // Names are user defined (spec 2.1, 11.1): "JK-" / "JK_" model names and the JK-PB default
       // name (serial number such as 506036N46002293, optionally with -00) rank first. ANT BMS
       // shares the UUIDs, so detection relies on the validated device info answer.
@@ -1136,7 +1095,7 @@ export const jkPbDefinition = {
   description: msg('JK-PB inverter BMS on its RS485 port: Modbus trigger requests that return the full data frames.'),
   links: {
     serial: {
-      profiles: [{ id: 'jk-pb-rs485-115200', label: 'RS485 115200 8N1', baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none' }],
+      profiles: [serialProfile('jk-pb-rs485-115200', 'RS485 115200 8N1', 115200)],
       note: msg('RS485 port of the JK-PB (RJ45 pins 1, 2, 3 = B, A, GND). The device address is set with the DIP switches; address 1 is used unless configured.'),
     },
   },
@@ -1153,7 +1112,7 @@ export const jkUartDefinition = {
   description: msg('JK-B smart BMS on the UART or RS485 "GPS" port (4E 57 protocol). Only the MOSFET and balancer switches are written.'),
   links: {
     serial: {
-      profiles: [{ id: 'jk-uart-115200', label: 'UART 115200 8N1', baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none' }],
+      profiles: [serialProfile('jk-uart-115200', 'UART 115200 8N1', 115200)],
       note: msg('3.3 V TTL UART on the 4 pin GPS port, or the JK RS485 adapter on it. Never connect the VBAT pin to the adapter: it carries the pack voltage.'),
     },
   },

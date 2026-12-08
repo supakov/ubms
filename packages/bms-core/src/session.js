@@ -131,6 +131,12 @@ export class BmsSession extends Emitter {
     return this.state === 'connected';
   }
 
+  /** Merge device info into `this.info` and emit it. @param {Partial<import('./model.js').DeviceInfo>} info */
+  #mergeInfo(info) {
+    this.info = { ...(this.info ?? {}), ...info };
+    this.emit('info', this.info);
+  }
+
   /** @param {SessionState} state @param {unknown} [error] */
   #setState(state, error) {
     this.state = state;
@@ -317,11 +323,7 @@ export class BmsSession extends Emitter {
   /** @param {any} found */
   async #release(found) {
     found.driver?.dispose();
-    try {
-      await found.link?.close();
-    } catch {
-      /* ignore */
-    }
+    await quietly(() => found.link?.close());
   }
 
   /**
@@ -337,10 +339,7 @@ export class BmsSession extends Emitter {
     this.variant = probe.variant ?? driver.variant;
     this.unbind = [
       driver.on('snapshot', (/** @type {any} */ s) => this.#onSnapshot(s)),
-      driver.on('info', (/** @type {any} */ info) => {
-        this.info = { ...(this.info ?? {}), ...info };
-        this.emit('info', this.info);
-      }),
+      driver.on('info', (/** @type {any} */ info) => this.#mergeInfo(info)),
       driver.on('variant', (/** @type {string} */ v) => {
         this.variant = v;
         this.emit('variant', v);
@@ -349,10 +348,7 @@ export class BmsSession extends Emitter {
         if (e.remote) this.#onLinkLost(e.reason, gen);
       }),
     ];
-    if (probe.info) {
-      this.info = { ...(this.info ?? {}), ...probe.info };
-      this.emit('info', this.info);
-    }
+    if (probe.info) this.#mergeInfo(probe.info);
     this.log.meta = { driver: definition.id, protocol: definition.protocol, variant: this.variant, device: link.describe() };
     this.log.event(`Connected: ${definition.vendor}, ${definition.protocol}${this.variant ? ` (${this.variant})` : ''}`);
     this.#setState('connected');
@@ -362,10 +358,7 @@ export class BmsSession extends Emitter {
     this.#loop(gen);
     this.exclusive(() => driver.readInfo())
       .then((info) => {
-        if (info && gen === this.generation) {
-          this.info = { ...(this.info ?? {}), ...info };
-          this.emit('info', this.info);
-        }
+        if (info && gen === this.generation) this.#mergeInfo(info);
       })
       .catch((err) => this.log.warn(`Device info: ${err instanceof Error ? err.message : err}`));
   }
@@ -495,17 +488,9 @@ export class BmsSession extends Emitter {
     const link = this.link;
     this.driver = null;
     this.link = null;
-    try {
-      await driver?.stop();
-    } catch {
-      /* ignore */
-    }
+    await quietly(() => driver?.stop());
     driver?.dispose();
-    try {
-      await link?.close();
-    } catch {
-      /* ignore */
-    }
+    await quietly(() => link?.close());
     if (!keepTarget) this.target = null;
   }
 
@@ -543,15 +528,7 @@ export class BmsSession extends Emitter {
     // Close the link of a probe in progress, so the port or channel is free right away.
     const probing = [...this.probeLinks];
     this.probeLinks.clear();
-    await Promise.all(
-      probing.map(async (l) => {
-        try {
-          await l.close();
-        } catch {
-          /* ignore */
-        }
-      }),
-    );
+    await Promise.all(probing.map((l) => quietly(() => l.close())));
     await this.#teardown();
     if (target?.kind === 'ble') await disconnectHandle(target.handle);
     this.definition = null;
@@ -580,10 +557,7 @@ export class BmsSession extends Emitter {
     const epoch = this.epoch;
     const info = await this.exclusive(() => driver.readInfo());
     // The info of an earlier device must not merge into the current one.
-    if (info && epoch === this.epoch) {
-      this.info = { ...(this.info ?? {}), ...info };
-      this.emit('info', this.info);
-    }
+    if (info && epoch === this.epoch) this.#mergeInfo(info);
     return this.info;
   }
 
@@ -705,13 +679,18 @@ function staleSettings() {
   return { schema: null, values: null, loading: false, error: msg('Not connected') };
 }
 
-/** Disconnect a BLE device handle; errors are ignored. @param {any} handle */
-async function disconnectHandle(handle) {
+/** Run a cleanup step; its errors are ignored. @param {() => any} step */
+async function quietly(step) {
   try {
-    await handle?.disconnect();
+    await step();
   } catch {
     /* ignore */
   }
+}
+
+/** Disconnect a BLE device handle; errors are ignored. @param {any} handle */
+function disconnectHandle(handle) {
+  return quietly(() => handle?.disconnect());
 }
 
 /**

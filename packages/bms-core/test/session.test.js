@@ -57,6 +57,12 @@ class FakeBle extends Emitter {
   }
 }
 
+/** A session with a fresh log over the given driver definitions. */
+function newSession(definitions, opts) {
+  const log = new ProtocolLog();
+  return { log, session: new BmsSession({ registry: new DriverRegistry(definitions), log, ...opts }) };
+}
+
 const bleToy = toyDefinition({ id: 'toy-ble', links: bleProfiles });
 const linkToy = toyDefinition({ id: 'toy' });
 
@@ -67,8 +73,7 @@ async function directLink(log, opts) {
 }
 
 test('BmsSession: Cancel during a pending BLE connect stays idle and releases the late GATT connection', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 100 });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 100 });
   const states = [];
   session.on('state', (s) => states.push(s.state));
   const ble = new FakeBle('TOY-A', { connectDelayMs: 150 });
@@ -83,8 +88,7 @@ test('BmsSession: Cancel during a pending BLE connect stays idle and releases th
 });
 
 test('BmsSession: a stale BLE connect does not disturb the next session', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy, linkToy]), log, pollIntervalMs: 30, probeTimeoutMs: 100 });
+  const { log, session } = newSession([bleToy, linkToy], { pollIntervalMs: 30, probeTimeoutMs: 100 });
   const ble = new FakeBle('TOY-A', { connectDelayMs: 150 });
   const pending = session.connect({ kind: 'ble', handle: ble, selection: 'auto' }).catch((e) => e.code);
   await wait(10);
@@ -102,8 +106,7 @@ test('BmsSession: a stale BLE connect does not disturb the next session', async 
 });
 
 test('BmsSession: Disconnect during auto-reconnect releases the late GATT connection', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 100, reconnectDelayMs: 10 });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 100, reconnectDelayMs: 10 });
   const ble = new FakeBle('TOY-A');
   await session.connect({ kind: 'ble', handle: ble, selection: 'auto' });
   assert.equal(session.state, 'connected');
@@ -120,8 +123,7 @@ test('BmsSession: Disconnect during auto-reconnect releases the late GATT connec
 });
 
 test('BmsSession: a failed BLE detection releases GATT, so do exhausted reconnect attempts', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 30, reconnectDelayMs: 5 });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 30, reconnectDelayMs: 5 });
   const silent = new FakeBle('TOY-A');
   silent.silent = true;
   await assert.rejects(session.connect({ kind: 'ble', handle: silent, selection: 'auto' }), (e) => e.code === 'not-detected');
@@ -139,8 +141,7 @@ test('BmsSession: a failed BLE detection releases GATT, so do exhausted reconnec
 });
 
 test('BmsSession: connecting from the error state releases the previous device and resets its data', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 100, autoReconnect: false });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 100, autoReconnect: false });
   const a = new FakeBle('TOY-A');
   await session.connect({ kind: 'ble', handle: a, selection: 'auto' });
   await session.loadSettings();
@@ -162,9 +163,8 @@ test('BmsSession: connecting from the error state releases the previous device a
 });
 
 test('BmsSession: Try again after a failed connect uses the selection of the new target', async () => {
-  const log = new ProtocolLog();
   const serialToy = toyDefinition({ id: 'alpha', family: 'alpha', links: serialProfiles });
-  const session = new BmsSession({ registry: new DriverRegistry([linkToy, serialToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 50 });
+  const { log, session } = newSession([linkToy, serialToy], { pollIntervalMs: 1000, probeTimeoutMs: 50 });
   const { host } = await directLink(log);
   await session.connect({ kind: 'link', link: host, selection: 'toy' });
   host.simulateDrop('cable unplugged');
@@ -189,10 +189,9 @@ test('BmsSession: Try again after a failed connect uses the selection of the new
 });
 
 test('BmsSession: Cancel during serial detection closes the port of the running probe', async () => {
-  const log = new ProtocolLog();
   const first = toyDefinition({ id: 'toy-a', family: 'a', links: serialProfiles });
   const second = toyDefinition({ id: 'toy-b', family: 'b', links: serialProfiles });
-  const session = new BmsSession({ registry: new DriverRegistry([first, second]), log, pollIntervalMs: 1000, probeTimeoutMs: 800 });
+  const { log, session } = newSession([first, second], { pollIntervalMs: 1000, probeTimeoutMs: 800 });
   // Like Web Serial, the port refuses to open twice.
   let isOpen = false;
   let asleep = true;
@@ -223,8 +222,7 @@ test('BmsSession: Cancel during serial detection closes the port of the running 
 });
 
 test('BmsSession: a failed read-back leaves writes unverified instead of comparing old values', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([linkToy]), log, pollIntervalMs: 1000 });
+  const { log, session } = newSession([linkToy], { pollIntervalMs: 1000 });
   const { host, st } = await directLink(log);
   await session.connect({ kind: 'link', link: host, selection: 'toy' });
   await session.loadSettings();
@@ -240,8 +238,7 @@ test('BmsSession: a failed read-back leaves writes unverified instead of compari
 });
 
 test('BmsSession: a link drop in the middle of a write batch still returns per-field results', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([linkToy]), log, pollIntervalMs: 1000 });
+  const { log, session } = newSession([linkToy], { pollIntervalMs: 1000 });
   const { host, device, st } = await directLink(log, {
     onWrite: (n) => {
       if (n !== 2) return;
@@ -319,8 +316,7 @@ function slowClose(link, ms) {
 }
 
 test('BmsSession: Disconnect and an immediate connect end connected, with no channel left behind', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([linkToy]), log, pollIntervalMs: 30 });
+  const { log, session } = newSession([linkToy], { pollIntervalMs: 30 });
   const a = await directLink(log);
   slowClose(a.host, 120);
   await session.connect({ kind: 'link', link: a.host, selection: 'toy' });
@@ -339,8 +335,7 @@ test('BmsSession: Disconnect and an immediate connect end connected, with no cha
 });
 
 test('BmsSession: two connects in a row keep one connection and cancel the first', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 100 });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 100 });
   const a = new FakeBle('TOY-A');
   await session.connect({ kind: 'ble', handle: a, selection: 'auto' });
   slowClose(session.link, 80);
@@ -358,8 +353,7 @@ test('BmsSession: two connects in a row keep one connection and cancel the first
 });
 
 test('BmsSession: two Disconnect calls share one pass', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([linkToy]), log, pollIntervalMs: 1000 });
+  const { log, session } = newSession([linkToy], { pollIntervalMs: 1000 });
   const { host } = await directLink(log);
   slowClose(host, 50);
   await session.connect({ kind: 'link', link: host, selection: 'toy' });
@@ -370,8 +364,7 @@ test('BmsSession: two Disconnect calls share one pass', async () => {
 });
 
 test('BmsSession: Disconnect while a lost link is torn down ends idle, not reconnecting', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 100, reconnectDelayMs: 10 });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 100, reconnectDelayMs: 10 });
   const ble = new FakeBle('TOY-A');
   await session.connect({ kind: 'ble', handle: ble, selection: 'auto' });
   slowClose(session.link, 80);
@@ -385,9 +378,8 @@ test('BmsSession: Disconnect while a lost link is torn down ends idle, not recon
 
 for (const readError of [undefined, 'The BMS did not answer the settings requests']) {
   test(`BmsSession: a ${readError ? 'failed' : 'late'} settings read of the previous device does not land on the next one`, async () => {
-    const log = new ProtocolLog();
     const slow = hookedDefinition({ id: 'slow', readDelayMs: 120, ovp: 3.99, readError });
-    const session = new BmsSession({ registry: new DriverRegistry([slow, linkToy]), log, pollIntervalMs: 1000 });
+    const { log, session } = newSession([slow, linkToy], { pollIntervalMs: 1000 });
     const a = await directLink(log);
     await session.connect({ kind: 'link', link: a.host, selection: 'slow' });
     const reading = session.loadSettings();
@@ -408,10 +400,9 @@ for (const readError of [undefined, 'The BMS did not answer the settings request
 }
 
 test('BmsSession: refreshInfo of the previous device does not merge into the next one', async () => {
-  const log = new ProtocolLog();
   const slow = hookedDefinition({ id: 'slow-a', serial: 'SN-A' });
   const other = hookedDefinition({ id: 'slow-b' });
-  const session = new BmsSession({ registry: new DriverRegistry([slow, other]), log, pollIntervalMs: 1000 });
+  const { log, session } = newSession([slow, other], { pollIntervalMs: 1000 });
   const a = await directLink(log);
   await session.connect({ kind: 'link', link: a.host, selection: 'slow-a' });
   await waitFor(() => session.info?.serialNumber === 'SN-A');
@@ -428,7 +419,6 @@ test('BmsSession: refreshInfo of the previous device does not merge into the nex
 });
 
 test('BmsSession: a start() failure on reconnect keeps the session reconnecting', async () => {
-  const log = new ProtocolLog();
   let fail = false;
   let failures = 0;
   const def = hookedDefinition({
@@ -441,7 +431,7 @@ test('BmsSession: a start() failure on reconnect keeps the session reconnecting'
       return true;
     },
   });
-  const session = new BmsSession({ registry: new DriverRegistry([def]), log, pollIntervalMs: 1000, probeTimeoutMs: 100, reconnectDelayMs: 60 });
+  const { session } = newSession([def], { pollIntervalMs: 1000, probeTimeoutMs: 100, reconnectDelayMs: 60 });
   const ble = new FakeBle('TOY-A');
   await session.connect({ kind: 'ble', handle: ble, selection: 'auto' });
   const states = [];
@@ -458,8 +448,7 @@ test('BmsSession: a start() failure on reconnect keeps the session reconnecting'
 });
 
 test('BmsSession: a cancelled BLE connect that fails later reports the cancel', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 100 });
+  const { session } = newSession([bleToy], { pollIntervalMs: 1000, probeTimeoutMs: 100 });
   const ble = new FakeBle('TOY-A');
   ble.connect = async () => {
     await wait(80);
@@ -473,8 +462,7 @@ test('BmsSession: a cancelled BLE connect that fails later reports the cancel', 
 });
 
 test('BmsSession: failed links report translatable messages', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([bleToy, linkToy]), log, pollIntervalMs: 1000, probeTimeoutMs: 30, reconnectDelayMs: 5 });
+  const { log, session } = newSession([bleToy, linkToy], { pollIntervalMs: 1000, probeTimeoutMs: 30, reconnectDelayMs: 5 });
   const silent = await directLink(log, { isSilent: () => true });
   await assert.rejects(session.connect({ kind: 'link', link: silent.host, selection: 'toy' }), (e) => e.code === 'not-detected' && e.message === 'The device sent no valid answer');
   const ble = new FakeBle('TOY-B');
@@ -487,8 +475,7 @@ test('BmsSession: failed links report translatable messages', async () => {
 });
 
 test('BmsSession: writeSettings keeps the placeholders of a validation message', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry([linkToy]), log, pollIntervalMs: 1000 });
+  const { log, session } = newSession([linkToy], { pollIntervalMs: 1000 });
   const { host } = await directLink(log);
   await session.connect({ kind: 'link', link: host, selection: 'toy' });
   const [r] = await session.writeSettings([{ id: 'cell.ovp', value: 5 }]);
@@ -499,9 +486,8 @@ test('BmsSession: writeSettings keeps the placeholders of a validation message',
 });
 
 test('BmsSession: a secret is not logged, values kept in the app are not verified by read-back', async () => {
-  const log = new ProtocolLog();
   const def = hookedDefinition({ id: 'toy-local' });
-  const session = new BmsSession({ registry: new DriverRegistry([def]), log, pollIntervalMs: 1000 });
+  const { log, session } = newSession([def], { pollIntervalMs: 1000 });
   const { host } = await directLink(log);
   await session.connect({ kind: 'link', link: host, selection: 'toy-local' });
   const results = await session.writeSettings([

@@ -1,32 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { ProtocolLog, createLinkPair, fromHex, hex, concat, sleep, sum8, sum16, u16be, setU16le, setU32le, setU32be } from '@ubms/transport';
 import { BmsSession, DriverRegistry, SETTING_GROUPS, SETTINGS, fieldMap, validateAll } from '@ubms/bms-core';
 import * as P from '../src/jk/protocol.js';
+import { createRequestAssembler, encodeException } from '../src/common/modbus.js';
 import { buildJkSchema, buildJk04Schema, buildJkUartSchema } from '../src/jk/settings.js';
 import { jkDrivers, jkBleDefinition, jkPbDefinition, jkUartDefinition, createJkSimulator, jk02Snapshot, jk04Snapshot, uartSnapshot, deviceInfoModel } from '../src/jk/index.js';
 import { drivers } from '../src/index.js';
+import { assertClose as close, decimalsOf, fakeBleHandle, fakeSerialPort, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: string, hex: string, expected: Record<string, any> }>} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/jk.json', import.meta.url), 'utf8'));
-const byId = (/** @type {string} */ id) => {
-  const v = vectors.find((x) => x.id === id);
-  assert.ok(v, `vector ${id}`);
-  return /** @type {NonNullable<typeof v>} */ (v);
-};
+const vectors = loadVectors('jk');
+const byId = vectorLookup(vectors);
 
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
-
-/** Decimals written in a number literal. @param {number} n */
-function decimalsOf(n) {
-  const s = String(n);
-  if (s.includes('e')) return 12;
-  const i = s.indexOf('.');
-  return i < 0 ? 0 : s.length - i - 1;
-}
 
 /**
  * Deep comparison with a tolerance of half a unit in the last written decimal of the expected
@@ -35,21 +24,7 @@ function decimalsOf(n) {
  * @param {any} expected
  * @param {string} path
  */
-function assertClose(actual, expected, path) {
-  if (typeof expected === 'number') {
-    assert.equal(typeof actual, 'number', `${path}: expected ${expected}, got ${JSON.stringify(actual)}`);
-    const tol = Math.max(1e-6, 0.5 * 10 ** -decimalsOf(expected)) + 1e-12;
-    assert.ok(Math.abs(actual - expected) <= tol, `${path}: got ${actual}, expected ${expected}`);
-  } else if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${path}: expected an array, got ${JSON.stringify(actual)}`);
-    assert.equal(actual.length, expected.length, `${path}: length`);
-    expected.forEach((e, i) => assertClose(actual[i], e, `${path}[${i}]`));
-  } else if (expected !== null && typeof expected === 'object') {
-    for (const [k, e] of Object.entries(expected)) assertClose(actual?.[k], e, `${path}.${k}`);
-  } else {
-    assert.equal(actual, expected, path);
-  }
-}
+const assertClose = (actual, expected, path) => close(actual, expected, path, (e) => Math.max(1e-6, 0.5 * 10 ** -decimalsOf(e)) + 1e-12);
 
 /**
  * Value of a vector key in a parsed object (vector names like cellVoltage11 map to arrays).
@@ -100,22 +75,7 @@ function parseData(frame, variant) {
   }
 }
 
-/** Poll a condition. @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 6000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
-
 const AT = Uint8Array.from([0x41, 0x54, 0x0d, 0x0a]);
-
-/** Device side write that ignores a closed link. @param {import('@ubms/transport').Link} device @param {Uint8Array} bytes */
-const tx = (device, bytes) => {
-  device.write(bytes).catch(() => {});
-};
 const STREAM_KEYS = new Set(['ackFrames', 'junkBytes', 'frameTypes', 'trailingAck', 'trailingJunkBytes', 'frameLength']);
 
 // ---------------------------------------------------------------------------------------------
@@ -732,42 +692,10 @@ test('simulator answers requests, streams and applies writes like the device', a
 // Session level: Bluetooth
 // ---------------------------------------------------------------------------------------------
 
-/**
- * Fake Web Bluetooth device handle whose channel is a memory link to a device simulator.
- * @param {ProtocolLog} log
- * @param {{ name?: string, attach?: (device: import('@ubms/transport').MemoryLink) => any }} [opts]
- */
-function fakeBleHandle(log, { name = 'JK_PB2A16S20P', attach = (device) => createJkSimulator(device, { streamMs: 200 }) } = {}) {
-  /** @type {any[]} */
-  const sims = [];
-  return {
-    name,
-    connected: false,
-    sims,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return [{ uuid: '0000ffe0-0000-1000-8000-00805f9b34fb', characteristics: [] }];
-    },
-    /** @param {{ chunkSize?: number }} profile */
-    async openChannel(profile) {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
-
 test('session: JK02_32S over Bluetooth with selection "jk", snapshots, settings write and switch', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 200 });
-  const handle = fakeBleHandle(log);
+  const handle = fakeBleHandle(log, { name: 'JK_PB2A16S20P', attach: (device) => createJkSimulator(device, { streamMs: 200 }), services: [0xffe0] });
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));
@@ -839,7 +767,7 @@ test('session: JK02_32S over Bluetooth with selection "jk", snapshots, settings 
 test('session: JK02_24S simulator is detected from the data and written with 24S registers', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(jkDrivers), log, pollIntervalMs: 200 });
-  const handle = fakeBleHandle(log, { name: 'JK-B2A24S20P', attach: (device) => createJkSimulator(device, { variant: 'JK02_24S', streamMs: 200 }) });
+  const handle = fakeBleHandle(log, { name: 'JK-B2A24S20P', attach: (device) => createJkSimulator(device, { variant: 'JK02_24S', streamMs: 200 }), services: [0xffe0] });
   await session.connect({ kind: 'ble', handle, selection: 'jk-ble' });
   try {
     assert.equal(session.variant, 'JK02_24S');
@@ -991,7 +919,7 @@ function jk04Device(device) {
 test('session: JK04 balancer recognised from its cell info frames (captured frames)', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(jkDrivers), log, pollIntervalMs: 200 });
-  const handle = fakeBleHandle(log, { name: 'BMS', attach: jk04Device });
+  const handle = fakeBleHandle(log, { name: 'BMS', attach: jk04Device, services: [0xffe0] });
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));
@@ -1032,13 +960,14 @@ function pbDevice(device) {
   const received = [];
   // Set by a test: the settings trigger is answered with Modbus exception 4.
   const state = { received, refuseSettings: false };
-  const asm = P.createModbusRequestAssembler(1)({
+  const asm = createRequestAssembler({
+    addresses: [1],
     onFrame: (f) => {
       received.push(f);
       tx(device, f); // adapter echo
       const req = P.parseModbusRequest(f);
       if (state.refuseSettings && req.register === P.PB_TRIGGER.SETTINGS) {
-        tx(device, P.modbusException(1, 0x10, 4));
+        tx(device, encodeException(1, 0x10, 4));
         return;
       }
       const answer = /** @type {Record<number, Uint8Array>} */ (answers)[req.register];
@@ -1047,7 +976,7 @@ function pbDevice(device) {
         return;
       }
       if (req.register === 0x1504) {
-        tx(device, P.modbusException(1, 0x10, 3));
+        tx(device, encodeException(1, 0x10, 3));
         return;
       }
       const offset = req.register - 0x1000 + 6;
@@ -1061,29 +990,10 @@ function pbDevice(device) {
   return state;
 }
 
-/**
- * @param {ProtocolLog} log
- * @param {(device: import('@ubms/transport').MemoryLink) => any} attach
- */
-function fakePort(log, attach) {
-  /** @type {any[]} */
-  const devices = [];
-  return {
-    devices,
-    async openLink() {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: 32 });
-      await host.open();
-      await device.open();
-      devices.push(attach(device));
-      return host;
-    },
-  };
-}
-
 test('session: JK-PB over RS485 with trigger requests, Modbus writes and the controls word', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 500 });
-  const port = fakePort(log, pbDevice);
+  const port = fakeSerialPort(log, pbDevice, { kind: 'memory', chunk: 32 });
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));
@@ -1097,7 +1007,7 @@ test('session: JK-PB over RS485 with trigger requests, Modbus writes and the con
     assert.equal(s.cells.length, 8);
     assert.equal(s.current, 17.841);
     assert.equal(s.capacityNominal, 220);
-    const dev = port.devices.at(-1);
+    const dev = port.sims.at(-1);
     assert.equal(hex(dev.received[0]), byId('pb-rs485-trigger-161c-addr1').hex);
     assert.ok(dev.received.some((/** @type {Uint8Array} */ f) => hex(f) === byId('pb-rs485-trigger-1620-addr1').hex));
 
@@ -1157,7 +1067,8 @@ function sharedPbBus(device) {
     tx(device, other[reg]);
     tx(device, P.modbusWriteAck(P.pbTriggerRequest(2, reg)));
   };
-  const asm = P.createModbusRequestAssembler(1)({
+  const asm = createRequestAssembler({
+    addresses: [1],
     onFrame: (f) => {
       const reg = P.parseModbusRequest(f).register;
       if (!own[reg]) return;
@@ -1264,7 +1175,7 @@ function uartDevice(device) {
 test('session: JK-B 4E57 over UART, read all and switch writes', async () => {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 1000 });
-  const port = fakePort(log, uartDevice);
+  const port = fakeSerialPort(log, uartDevice, { kind: 'memory', chunk: 32 });
   /** @type {any[]} */
   const snapshots = [];
   session.on('snapshot', (s) => snapshots.push(s));
@@ -1287,7 +1198,7 @@ test('session: JK-B 4E57 over UART, read all and switch writes', async () => {
       results.map((r) => [r.ok, r.verified]),
       [[true, true]],
     );
-    const dev = port.devices.at(-1);
+    const dev = port.sims.at(-1);
     assert.ok(dev.received.some((/** @type {Uint8Array} */ f) => hex(f) === byId('uart-cmd-write-charge-mos-off').hex));
     const balanceOff = await session.writeSettings([{ id: 'switch.balance', value: false }], { reload: false });
     assert.equal(balanceOff[0].ok, true);

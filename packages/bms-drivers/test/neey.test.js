@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { ProtocolLog, createLinkPair, fromHex, hex, concat, sum8 } from '@ubms/transport';
+import { ProtocolLog, createLinkPair, fromHex, hex, concat, sleep, sum8 } from '@ubms/transport';
 import { BaseDriver, BmsSession, DriverRegistry, fieldMap, validateValue, warnAll } from '@ubms/bms-core';
 import * as P from '../src/neey/protocol.js';
 import {
@@ -22,14 +22,10 @@ import {
   neeySnapshot,
 } from '../src/neey/index.js';
 import { drivers } from '../src/index.js';
+import { fakeBleHandle, linkSession, loadVectors, vectorLookup, waitFor } from './helpers.js';
 
-const vectors = JSON.parse(readFileSync(new URL('./vectors/neey.json', import.meta.url), 'utf8'));
-/** @param {string} id */
-const vector = (id) => {
-  const v = vectors.find((/** @type {any} */ x) => x.id === id);
-  assert.ok(v, `vector ${id} exists`);
-  return v;
-};
+const vectors = loadVectors('neey');
+const vector = vectorLookup(vectors);
 /** @param {string} id */
 const bytesOf = (id) => fromHex(vector(id).hex);
 
@@ -69,19 +65,8 @@ function assertFields(actual, expected, id) {
   }
 }
 
-/** @param {() => any} fn @param {number} [timeout] */
-async function until(fn, timeout = 4000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const v = fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('condition not met in time');
-}
-
-/** @param {number} ms */
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** @template T @param {() => T} fn @param {number} [timeout] */
+const until = (fn, timeout = 4000) => waitFor(fn, timeout, 10);
 
 /** Frames out of the host assembler. */
 function hostAssembler() {
@@ -1006,7 +991,7 @@ test('detection: the simulator ignores foreign probes and malformed requests (sp
     for (const id of ['foreign-jk-request-device-info', 'foreign-ant-request-status', 'foreign-ant-legacy-request-status', 'tx-device-info-xor-app', 'tx-cell-info-xor-app-swapped-length']) {
       await s.host.write(bytesOf(id));
     }
-    await wait(200);
+    await sleep(200);
     assert.equal(answers.length, 0, 'EK firmware answers none of them');
     assert.equal(s.sim.received.length, 0);
     assert.equal(s.sim.ignored.length, 2, 'the two old app requests reached the simulator and were dropped');
@@ -1036,17 +1021,12 @@ test('detection: the simulator ignores foreign probes and malformed requests (sp
  * @param {{ registry?: DriverRegistry, probeTimeoutMs?: number }} [opts]
  */
 async function startSession(simOpts, { registry = new DriverRegistry(neeyDrivers), probeTimeoutMs = 2500 } = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry, log, pollIntervalMs: 200, probeTimeoutMs });
-  const { host, device } = createLinkPair({ log, name: 'EK-24S4EB', deviceChunkSize: 20 });
-  await device.open();
-  const sim = createNeeySimulator(device, { stepMs: 100, intervalMs: 150, ...simOpts });
+  const s = await linkSession({ registry, probeTimeoutMs, linkName: 'EK-24S4EB', attach: (device) => createNeeySimulator(device, { stepMs: 100, intervalMs: 150, ...simOpts }) });
   const close = async () => {
-    await session.disconnect();
-    sim.stop();
-    await device.close();
+    await s.close();
+    await s.device.close();
   };
-  return { log, session, host, device, sim, close };
+  return { ...s, close };
 }
 
 /** @param {any} sim @param {number} command */
@@ -1272,7 +1252,7 @@ test('session: when cell info requests bring single frames only, one settings re
     await until(() => sim.state.cellFrames >= frames + 4, 3000);
     assert.equal(session.state, 'connected');
     // Once per stall: the stream runs again, nothing more is requested.
-    await wait(600);
+    await sleep(600);
     assert.equal(requests(sim, P.COMMAND.SETTINGS), 2);
   } finally {
     await s.close();
@@ -1284,29 +1264,8 @@ test('session: Bluetooth auto detection in a registry with every family (default
   for (const name of ['EK-24S4EB', 'Backup BMS']) {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry, log, pollIntervalMs: 200, probeTimeoutMs: 600 });
-    /** @type {any[]} */
-    const sims = [];
-    const handle = {
-      name,
-      connected: false,
-      async connect() {
-        this.connected = true;
-      },
-      async disconnect() {
-        this.connected = false;
-      },
-      async discover() {
-        return [{ uuid: '0000ffe0-0000-1000-8000-00805f9b34fb', characteristics: [] }];
-      },
-      /** @param {{ chunkSize?: number }} profile */
-      async openChannel(profile) {
-        const { host, device } = createLinkPair({ log, name, deviceChunkSize: profile.chunkSize ?? 20 });
-        await host.open();
-        await device.open();
-        sims.push(createNeeySimulator(device, { stepMs: 0, intervalMs: 200 }));
-        return host;
-      },
-    };
+    const handle = fakeBleHandle(log, { name, linkName: name, services: [0xffe0], attach: (device) => createNeeySimulator(device, { stepMs: 0, intervalMs: 200 }) });
+    const { sims } = handle;
     /** @type {string[]} */
     const probed = [];
     session.on('detect', (/** @type {any} */ e) => probed.push(e.driverId));

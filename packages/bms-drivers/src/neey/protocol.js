@@ -1,4 +1,5 @@
 import { FrameAssembler, ascii, asciiBytes, setU16le, setU32le, startsWith, sum8, u16le, u32le, xor8 } from '@ubms/transport';
+import { h2 } from '../common/util.js';
 
 /**
  * NEEY / Heltec / EnerKey active balancers ("AA 55 11" protocol), pure functions without I/O.
@@ -144,9 +145,6 @@ export const MAX_CELLS = 24;
  * within milliseconds; the stream sends a frame about every 0.5 s (spec 4.2).
  */
 const STALE_MS = 1000;
-
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
 
 // ---------------------------------------------------------------------------------------------
 // Byte helpers

@@ -1,4 +1,4 @@
-import { concat, indexOf } from './bytes.js';
+import { concat, equals, indexOf } from './bytes.js';
 
 /**
  * Reassembles complete frames from a byte stream that arrives in arbitrary chunks
@@ -79,16 +79,7 @@ export class FrameAssembler {
     const max = Math.min(this.maxSyncLen - 1, this.buf.length);
     for (let k = max; k > 0; k--) {
       const tail = this.buf.subarray(this.buf.length - k);
-      for (const s of this.sync) {
-        let ok = true;
-        for (let j = 0; j < k; j++) {
-          if (tail[j] !== s[j]) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) return k;
-      }
+      for (const s of this.sync) if (equals(tail, s.subarray(0, k))) return k;
     }
     return 0;
   }

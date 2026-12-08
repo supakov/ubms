@@ -1,5 +1,6 @@
 import { FrameAssembler } from '@ubms/transport';
 import { msg } from '@ubms/bms-core';
+import { tempFromRaw } from '../common/util.js';
 
 /**
  * Frames of the KS ("Kesheng", 科圣) BMS boards KS48100 / KS48200 / KS48300 over their Bluetooth
@@ -76,22 +77,20 @@ export function createAssembler({ onFrame, onDiscard }) {
 }
 
 /** @param {Uint8Array} f @param {number} o */
-export const u16 = (f, o) => ((f[o] << 8) | f[o + 1]) >>> 0;
+const u16 = (f, o) => ((f[o] << 8) | f[o + 1]) >>> 0;
 /** @param {Uint8Array} f @param {number} o */
-export const i16 = (f, o) => {
+const i16 = (f, o) => {
   const v = u16(f, o);
   return v >= 0x8000 ? v - 0x10000 : v;
 };
 /** @param {Uint8Array} f @param {number} o */
 const u32 = (f, o) => ((f[o] << 24) | (f[o + 1] << 16) | (f[o + 2] << 8) | f[o + 3]) >>> 0;
 
-/** Raw temperature in 0.1 K to °C with one decimal. @param {number} raw */
-export const kelvinToC = (raw) => Math.round(raw - KELVIN_OFFSET) / 10;
 /** °C to the raw 0.1 K value. @param {number} c */
 export const cToKelvin = (c) => Math.round(c * 10 + KELVIN_OFFSET);
 
 /** Data bytes of a frame (without start, function, length and end). @param {Uint8Array} f */
-export const dataOf = (f) => f.subarray(3, 3 + f[2]);
+const dataOf = (f) => f.subarray(3, 3 + f[2]);
 
 /**
  * Status 0x01 / 0x61 (spec 3.1). Length 0x20 on every capture; the state of health word at offset
@@ -147,7 +146,7 @@ export function parseCells(f) {
 export function parseTemps(f) {
   const count = f[3];
   if (f[2] < 1 + 2 * count) throw new Error(`KS temperature frame shorter than ${count} probes`);
-  return Array.from({ length: count }, (_, i) => kelvinToC(u16(f, 4 + 2 * i)));
+  return Array.from({ length: count }, (_, i) => tempFromRaw(u16(f, 4 + 2 * i)));
 }
 
 /**
@@ -192,7 +191,7 @@ export function parseDate(f) {
 export const parseVersion = (f) => Array.from(dataOf(f)).join('.');
 
 /** Protection counters of 0x08, in frame order (spec 3.10). */
-export const HISTORY_KEYS = Object.freeze([
+const HISTORY_KEYS = Object.freeze([
   'shortCircuit',
   'chargeOvercurrent',
   'dischargeOvercurrent',

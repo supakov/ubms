@@ -1,5 +1,5 @@
 import { SimBattery, rng } from '../common/sim-battery.js';
-import { serve } from '../common/sim.js';
+import { send, serve } from '../common/sim.js';
 import {
   DEVICE,
   OP,
@@ -52,14 +52,6 @@ function lfpCell(soc) {
     if (s <= s1) return v0 + ((v1 - v0) * (s - s0)) / (s1 - s0);
   }
   return LFP_OCV[LFP_OCV.length - 1][1];
-}
-
-/**
- * @param {Link} device
- * @param {Uint8Array} bytes
- */
-function send(device, bytes) {
-  device.write(bytes).catch(() => {});
 }
 
 /**

@@ -3,7 +3,7 @@ import { FrameChannel, hex, sleep, slcanBitrateCommand, slcanCommand } from '@ub
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
-import { clamp, errorText, h2, isTimeout, waitUntil } from '../common/util.js';
+import { addressOption, clamp, codedError, errorText, h2, isTimeout, logNames, paced } from '../common/util.js';
 import {
   CMD,
   DEFAULT_ADDRESS,
@@ -54,40 +54,22 @@ import { DEMO_BLE_NAME, createDeyeBleSimulator, createDeyeCanSimulator, createDe
  * @typedef {import('./protocol.js').MainInfo} MainInfo
  */
 
-export const DEYE_VENDOR = 'Deye';
+const DEYE_VENDOR = 'Deye';
 
-export const VARIANT = Object.freeze({ RS485: 'DEYE_RS485', BLE: 'DEYE_BLE', CAN: 'DEYE_PCS_CAN' });
+const VARIANT = Object.freeze({ RS485: 'DEYE_RS485', BLE: 'DEYE_BLE', CAN: 'DEYE_PCS_CAN' });
 
 /** Advertised name: BAT and the serial number of the QR sticker (spec 2.3, length unverified). */
-export const BLE_NAME_PATTERN = /^BAT[0-9A-Z]{6,24}$/;
+const BLE_NAME_PATTERN = /^BAT[0-9A-Z]{6,24}$/;
 
 const NO_ANSWER = msg('No answer from the BMS. It may be asleep or out of range.');
 const BAD_ANSWER = msg('The BMS sent an answer that could not be decoded');
 const IMPLAUSIBLE = msg('The BMS sent implausible data');
 
-/**
- * RS485 address from the connection options (1..255), or undefined.
- * @param {Record<string, any> | undefined} options
- */
-function addressOption(options) {
-  const a = Number(options?.address);
-  return Number.isInteger(a) && a >= 1 && a <= 255 ? a : undefined;
-}
-
 /** Error of an answer that fails the plausibility checks. @param {string} reason */
-function implausible(reason) {
-  const err = new Error(IMPLAUSIBLE);
-  /** @type {any} */ (err).code = 'IMPLAUSIBLE';
-  /** @type {any} */ (err).reason = reason;
-  return err;
-}
+const implausible = (reason) => codedError(IMPLAUSIBLE, 'IMPLAUSIBLE', { reason });
 
 /** Error of a Bluetooth session that could not be renewed (the handshake was refused). */
-function sessionLost() {
-  const err = new Error(NO_ANSWER);
-  /** @type {any} */ (err).code = 'NO_SESSION';
-  return err;
-}
+const sessionLost = () => codedError(NO_ANSWER, 'NO_SESSION');
 
 /**
  * @param {unknown} err
@@ -218,14 +200,14 @@ const PART_FRESH_MS = 15000;
  * Shared poll logic of the AA 55 drivers. Subclasses implement `exchange()`, which sends one read
  * command and returns the plaintext answer frame.
  */
-export class DeyeAa55Driver extends ChannelDriver {
+class DeyeAa55Driver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
    */
   constructor(definition, ctx) {
     super(definition, ctx);
-    this.address = addressOption(ctx.options) ?? DEFAULT_ADDRESS;
+    this.address = addressOption(ctx.options, 1, 255) ?? DEFAULT_ADDRESS;
     /** @type {FrameChannel} */
     this.channel = /** @type {any} */ (null);
     /** @type {MainInfo | null} */
@@ -329,7 +311,7 @@ const RS485_TIMEOUT = 500;
 /** Pause between requests on the half duplex bus (not documented; the vendor tool waits longer). */
 const RS485_GAP_MS = 30;
 
-export class DeyeRs485Driver extends DeyeAa55Driver {
+class DeyeRs485Driver extends DeyeAa55Driver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -350,16 +332,11 @@ export class DeyeRs485Driver extends DeyeAa55Driver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async exchange(command, { timeout = RS485_TIMEOUT, retries = 1 } = {}) {
-    await waitUntil(this.lastIoAt + RS485_GAP_MS);
     const req = encodeRequest(command, this.address);
-    const d = describeAa55(req);
-    try {
-      // The answer repeats address and command and carries data; an echo of the request (n = 0)
-      // on adapters that hear themselves never matches.
-      return await this.channel.requestUnqueued(req, { match: (f) => f[2] === this.address && f[3] === command && isAnswer(f), timeout, retries, name: d?.name, decode: d?.decode });
-    } finally {
-      this.lastIoAt = Date.now();
-    }
+    // The answer repeats address and command and carries data; an echo of the request (n = 0)
+    // on adapters that hear themselves never matches.
+    const match = (/** @type {Uint8Array} */ f) => f[2] === this.address && f[3] === command && isAnswer(f);
+    return paced(this, RS485_GAP_MS, () => this.channel.requestUnqueued(req, { match, timeout, retries, ...logNames(describeAa55(req)) }));
   }
 
   /**
@@ -405,7 +382,7 @@ const BLE_SESSION_PAUSE_MS = 100;
  */
 const SESSION_RENEW_AFTER = 2;
 
-export class DeyeBleDriver extends DeyeAa55Driver {
+class DeyeBleDriver extends DeyeAa55Driver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -528,12 +505,12 @@ export class DeyeBleDriver extends DeyeAa55Driver {
 // ---------------------------------------------------------------------------------------------
 
 /** Listen window of the probe: three bank cycles (spec 11.2). */
-export const LISTEN_MS = 3000;
+const LISTEN_MS = 3000;
 /**
  * First part of the window, in listen only mode: when another node (the inverter) acknowledges,
  * the battery's frames arrive within one bank cycle of 1 s (spec 4.3).
  */
-export const LISTEN_ONLY_MS = 1500;
+const LISTEN_ONLY_MS = 1500;
 /** Without battery frames for this long the poll reports an error. */
 const STALL_MS = 5000;
 /** Waiting time for the CR or BEL of an adapter command. */
@@ -541,7 +518,7 @@ const COMMAND_TIMEOUT = 500;
 /** The frames of one bank cycle come back to back; this much silence ends the burst. */
 const SETTLE_QUIET_MS = 150;
 
-export class DeyeCanDriver extends ChannelDriver {
+class DeyeCanDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx

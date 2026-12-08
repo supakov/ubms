@@ -15,8 +15,8 @@ import { bluettiDefinition } from './driver.js';
  */
 export const bluettiDrivers = [bluettiDefinition];
 
-export { BLUETTI_BLE_PROFILE, BLUETTI_VENDOR, BluettiDriver, VARIANT, bluettiDefinition, bluettiSnapshot, modelFromType, pollPlan, timeEstimate } from './driver.js';
-export { CAPACITY_WH, NAME_PATTERN, NAME_PREFIXES, V1_MODELS, V2_MODELS, layoutOf, modelFromName, switchesOf } from './models.js';
+export { BLUETTI_VENDOR, VARIANT, bluettiDefinition, bluettiSnapshot, modelFromType, pollPlan, timeEstimate } from './driver.js';
+export { layoutOf, modelFromName, switchesOf } from './models.js';
 export { createBluettiSimulator } from './simulator.js';
 export * as bluettiProtocol from './protocol.js';
 export * as bluettiEncryption from './encryption.js';

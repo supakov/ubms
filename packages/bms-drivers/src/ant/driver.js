@@ -3,7 +3,7 @@ import { FrameChannel, sleep, equals, u16le } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
-import { alarmsFromBits, errorText, isSerialLink, isTimeout, mostSevere } from '../common/util.js';
+import { alarmsFromBits, errorText, isSerialLink, isTimeout, logNames, mostSevere } from '../common/util.js';
 import {
   ABSENT_TEMPERATURE,
   ADDR,
@@ -86,7 +86,7 @@ import { createAntSimulator } from './simulator.js';
  * @typedef {import('./protocol.js').AntOldStatus} AntOldStatus
  */
 
-export const ANT_VENDOR = 'ANT BMS';
+const ANT_VENDOR = 'ANT BMS';
 
 /** Labels of the eight NTC probes; a further probe is labelled "Temperature". */
 const NTC_LABELS = TEMP_LABELS.slice(0, 8);
@@ -312,7 +312,7 @@ const switchOn = (state, manualOffBit = false) => state !== 0 && state !== MOS_M
  * Switch values of the ANT_NEW settings form (manual off protection bits 17 and 21, spec 9.5).
  * @param {AntStatus} st
  */
-export function newSwitchValues(st) {
+function newSwitchValues(st) {
   return {
     'switch.charge': switchOn(st.chargeMosState, ((st.protectionMask0 >>> 21) & 1) === 1),
     'switch.discharge': switchOn(st.dischargeMosState, ((st.protectionMask0 >>> 17) & 1) === 1),
@@ -325,7 +325,7 @@ export function newSwitchValues(st) {
  * Switch values of the ANT_OLD settings form.
  * @param {AntOldStatus} st
  */
-export function oldSwitchValues(st) {
+function oldSwitchValues(st) {
   return { 'switch.charge': switchOn(st.chargeMosState), 'switch.discharge': switchOn(st.dischargeMosState) };
 }
 
@@ -384,7 +384,7 @@ const LOW_LEVEL_PASSWORDS = [ADDR.PASSWORD_L1, ADDR.PASSWORD_L2, ADDR.PASSWORD_L
 /** @param {number} address password address @returns {number} permission level it belongs to */
 const passwordLevel = (address) => (address === ADDR.PASSWORD_L5 ? 5 : LOW_LEVEL_PASSWORDS.indexOf(address) + 1);
 
-export class AntDriver extends ChannelDriver {
+class AntDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -422,8 +422,7 @@ export class AntDriver extends ChannelDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   #request(bytes, match, { timeout = 1000, retries = 1 } = {}) {
-    const d = describe(bytes);
-    return this.channel.requestUnqueued(bytes, { match, timeout, retries, name: d?.name, decode: d?.decode });
+    return this.channel.requestUnqueued(bytes, { match, timeout, retries, ...logNames(describe(bytes)) });
   }
 
   /** @param {{ timeout?: number, retries?: number }} [opts] */
@@ -787,7 +786,7 @@ export class AntDriver extends ChannelDriver {
 // ANT_OLD driver
 // ---------------------------------------------------------------------------------------------
 
-export class AntLegacyDriver extends ChannelDriver {
+class AntLegacyDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -829,8 +828,7 @@ export class AntLegacyDriver extends ChannelDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   #request(bytes, match, { timeout = 1500, retries = 1 } = {}) {
-    const d = describe(bytes);
-    return this.channel.requestUnqueued(bytes, { match, timeout, retries, name: d?.name, decode: d?.decode });
+    return this.channel.requestUnqueued(bytes, { match, timeout, retries, ...logNames(describe(bytes)) });
   }
 
   /** @param {{ timeout?: number, retries?: number }} [opts] */
@@ -905,8 +903,7 @@ export class AntLegacyDriver extends ChannelDriver {
           until: (frs) => frs.some((fr) => !equals(fr, req)),
           timeout: 600,
           partialOnTimeout: true,
-          name: d?.name,
-          decode: d?.decode,
+          ...logNames(d),
         });
         const answer = frames.find((fr) => !equals(fr, req));
         if (this.serial && (answer || frames.length > 1)) {
@@ -986,8 +983,7 @@ export class AntLegacyDriver extends ChannelDriver {
       () => false,
     );
     for (const fr of frames) {
-      const d = describe(fr);
-      await this.link.write(fr, { name: d?.name, decode: d?.decode });
+      await this.link.write(fr, logNames(describe(fr)));
       await sleep(40);
     }
     if (await rejected) throw new Error(msg('The BMS rejected the command. Check the password.'));

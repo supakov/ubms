@@ -4,7 +4,7 @@ import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
 import { encodeReadRequest, encodeWriteSingle, modbusRegisters } from '../common/modbus.js';
-import { clamp, errorText, isSerialLink, isTimeout, orNoAnswer, waitUntil } from '../common/util.js';
+import { clamp, errorText, isSerialLink, isTimeout, logNames, orNoAnswer, waitUntil } from '../common/util.js';
 import {
   CMD,
   D2,
@@ -71,10 +71,10 @@ import { createDalySimulator, createDalyModbusSimulator } from './simulator.js';
  * @typedef {import('@ubms/bms-core/model').ExtraValue} ExtraValue
  */
 
-export const DALY_VENDOR = 'Daly BMS';
+const DALY_VENDOR = 'Daly BMS';
 
 /** Protocol variants reported through `setVariant()`. */
-export const VARIANT = Object.freeze({ CLASSIC: 'DALY_CLASSIC', D2: 'DALY_MODBUS_D2', P81: 'DALY_MODBUS_81' });
+const VARIANT = Object.freeze({ CLASSIC: 'DALY_CLASSIC', D2: 'DALY_MODBUS_D2', P81: 'DALY_MODBUS_81' });
 
 const NO_ANSWER = msg('No answer from the BMS. It may be asleep or out of range.');
 
@@ -244,7 +244,7 @@ export class CurrentSign {
  * @param {{ current: number, capacityNominal?: number }} extra current with the sign policy applied
  * @returns {Omit<BmsSnapshot, 'timestamp'>}
  */
-export function classicSnapshot(live, { current, capacityNominal }) {
+function classicSnapshot(live, { current, capacityNominal }) {
   const { soc, mosfet, status } = live;
   const cellCount = status?.cellCount ?? live.cells?.length ?? 0;
   /** @type {Omit<BmsSnapshot, 'timestamp'>} */
@@ -324,7 +324,7 @@ const P81_BALANCE_STATES = Object.freeze({ 0: msg('Off'), 1: msg('Passive balanc
  * @param {{ current: number }} extra
  * @returns {Omit<BmsSnapshot, 'timestamp'>}
  */
-export function p81Snapshot(rt1, rt2, { current }) {
+function p81Snapshot(rt1, rt2, { current }) {
   const temperatures = cellTemperatures(rt1.temperatures);
   /** @type {Omit<BmsSnapshot, 'timestamp'>} */
   const s = { voltage: rt1.totalVoltage, current, soc: rt1.soc, cells: rt1.cellVoltages, temperatures };
@@ -367,7 +367,7 @@ const CLASSIC_TIMING = Object.freeze({
   serial: { timeout: 500, retries: 2, gap: 20, quiet: 40 },
 });
 
-export class DalyClassicDriver extends ChannelDriver {
+class DalyClassicDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -440,8 +440,7 @@ export class DalyClassicDriver extends ChannelDriver {
   async #request(bytes, replyCmd, { timeout = this.timing.timeout, retries = this.timing.retries } = {}) {
     // The gap after the last received frame (half duplex RS485, spec 2.2 and 4.1).
     await waitUntil(this.channel.lastFrameAt + this.timing.gap);
-    const d = describe(bytes);
-    const frame = await this.channel.requestUnqueued(bytes, { match: this.#match(replyCmd), timeout, retries, name: d?.name, decode: d?.decode });
+    const frame = await this.channel.requestUnqueued(bytes, { match: this.#match(replyCmd), timeout, retries, ...logNames(describe(bytes)) });
     if (this.replyBoard === undefined) this.replyBoard = frame[1];
     return frame;
   }
@@ -475,8 +474,7 @@ export class DalyClassicDriver extends ChannelDriver {
           until: (frs) => framesComplete(frs, needed),
           timeout: this.timing.timeout + 60 * needed,
           partialOnTimeout: true,
-          name: d?.name,
-          decode: d?.decode,
+          ...logNames(d),
         });
         if (this.replyBoard === undefined && frames.length) this.replyBoard = frames[0][1];
         await this.#quiet();
@@ -782,8 +780,7 @@ export class DalyClassicDriver extends ChannelDriver {
     const frames = encodeBatteryCodeWrite(this.host, text);
     await waitUntil(this.channel.lastFrameAt + this.timing.gap);
     for (const fr of frames.slice(0, -1)) {
-      const d = describe(fr);
-      await this.link.write(fr, { name: d?.name, decode: d?.decode });
+      await this.link.write(fr, logNames(describe(fr)));
     }
     await this.#sendWrite(/** @type {Uint8Array} */ (frames.at(-1)));
     const back = await this.#readText(CMD.BATTERY_CODE);
@@ -843,7 +840,7 @@ const MODBUS_TIMING = Object.freeze({
 const D2_LABEL = msg('Daly Modbus, D2 register map');
 const P81_LABEL = msg('Daly Modbus, 0x81 register map');
 
-export class DalyModbusDriver extends ChannelDriver {
+class DalyModbusDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -932,8 +929,7 @@ export class DalyModbusDriver extends ChannelDriver {
         match: (f) => f[0] === resp && ((f[1] === MODBUS.READ && f[2] === 2 * count) || f[1] === (MODBUS.READ | 0x80)),
         timeout,
         retries,
-        name: d?.name,
-        decode: d?.decode,
+        ...logNames(d),
       });
       if (frame[1] & 0x80) {
         this.logWarn(`Daly Modbus exception ${frame[2]} for register 0x${start.toString(16).toUpperCase()}`);
@@ -963,8 +959,7 @@ export class DalyModbusDriver extends ChannelDriver {
       match: (f) => f[0] === resp && f[1] === MODBUS.WRITE && u16be(f, 2) === register,
       timeout,
       retries,
-      name: d?.name,
-      decode: d?.decode,
+      ...logNames(d),
     });
     if (u16be(echo, 4) !== value) throw new Error(msg('The BMS did not confirm the written value'));
   }

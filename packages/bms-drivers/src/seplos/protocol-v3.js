@@ -1,8 +1,8 @@
 import { FrameAssembler, hex, u16be } from '@ubms/transport';
 import { alarm, msg } from '@ubms/bms-core';
 import { encodeReadRequest, encodeWriteMultiple, modbusCrcOk, withModbusCrc } from '../common/modbus.js';
-import { r as rnd } from '../common/util.js';
-import { KELVIN, mergeAlarms, rawText, tempFromRaw } from './protocol-v2.js';
+import { r as rnd, tempFromRaw, tempToRaw } from '../common/util.js';
+import { mergeAlarms, rawText } from './protocol-v2.js';
 
 /**
  * Seplos BMS 3.0 ("V3", XZH) Modbus RTU, docs/protocols/seplos.md sections 3.3, 5.3, 6.3, 7.3,
@@ -568,7 +568,7 @@ export function spaValue(def, raw) {
  * @param {number} value
  */
 export function spaRaw(def, value) {
-  const signed = def.kind === 'temp' ? Math.round(value * 10) + KELVIN : Math.round((def.negate ? -value : value) / def.scale);
+  const signed = def.kind === 'temp' ? tempToRaw(value) : Math.round((def.negate ? -value : value) / def.scale);
   const [lo, hi] = def.type === 's16' ? [-32768, 32767] : [0, 65535];
   if (!Number.isFinite(signed) || signed < lo || signed > hi) throw new RangeError(`${def.id}: ${value} is out of range`);
   return signed & 0xffff;

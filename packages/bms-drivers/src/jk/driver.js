@@ -3,7 +3,7 @@ import { FrameChannel, sleep } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
-import { alarmsFromBits, compact, errorText, h4, isTimeout, r, setBits, waitUntil, ymd } from '../common/util.js';
+import { alarmsFromBits, compact, errorText, h4, isTimeout, logNames, paced, r, setBits, waitUntil, ymd } from '../common/util.js';
 import {
   DATA_FRAME_LENGTH,
   FRAME_TYPE,
@@ -71,31 +71,6 @@ const BALANCER_STATES = /** @type {Record<number, string>} */ ({ 0: msg('Off'), 
 const CHARGE_STAGES = /** @type {Record<number, string>} */ ({ 0: msg('Bulk'), 1: msg('Absorption'), 2: msg('Float') });
 
 const VARIANT_UNCONFIRMED = msg('The protocol variant is not confirmed yet, so nothing is written. Wait for live data and try again.');
-
-/**
- * Channel options that name an outgoing frame in the protocol log.
- * @param {{ name: string, decode?: () => any } | null} d description of the frame
- */
-export const logNames = (d) => ({ name: d?.name, decode: d?.decode });
-
-/**
- * Request of a serial driver of the family: it starts at least `gapMs` after the end of the
- * previous request of the driver, whose end `lastIoAt` notes. Only call inside
- * `channel.exclusive`.
- * @template T
- * @param {{ lastIoAt: number }} driver
- * @param {number} gapMs
- * @param {() => Promise<T>} request
- * @returns {Promise<T>}
- */
-export async function paced(driver, gapMs, request) {
-  await waitUntil(driver.lastIoAt + gapMs);
-  try {
-    return await request();
-  } finally {
-    driver.lastIoAt = Date.now();
-  }
-}
 
 /**
  * Answer to a write. Without one in time the read-back shows whether the value was applied, so a
@@ -305,7 +280,7 @@ export function deviceInfoModel(d, variant) {
  * @param {Record<string, any>} st
  * @returns {DeviceInfo}
  */
-export function uartDeviceInfo(st) {
+function uartDeviceInfo(st) {
   const { hardwareVersion, softwareVersion } = splitUartVersion(st.softwareVersion);
   const model = /JK[-_][0-9A-Z]+/.exec(st.manufacturerId ?? '')?.[0];
   const date = String(st.manufacturingDate ?? '');
@@ -697,11 +672,6 @@ export class JkBleDriver extends ChannelDriver {
     }
     await this.#write(bytes);
   }
-
-  dispose() {
-    this.offFrame();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -715,7 +685,7 @@ const PB_TIMEOUT_MS = 1000;
 /** Settings frame refresh for the snapshot (balancer switch, nominal capacity). */
 const PB_SETTINGS_REFRESH_MS = 30000;
 
-export class JkPbDriver extends ChannelDriver {
+class JkPbDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -965,7 +935,7 @@ export class JkPbDriver extends ChannelDriver {
 /** At least 100 ms between packets (spec 2.2). */
 const UART_GAP_MS = 100;
 
-export class JkUartDriver extends ChannelDriver {
+class JkUartDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx

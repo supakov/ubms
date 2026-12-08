@@ -11,7 +11,7 @@ import { encodeReadRequest, encodeWriteSingle, modbusCrcOk, withModbusCrc } from
  * CRC-16/MODBUS, sent high byte first. A write (0x06) is answered with an echo.
  */
 
-export const ADDRESS = 0x11;
+const ADDRESS = 0x11;
 
 export const FN = Object.freeze({ READ_HOLDING: 0x03, READ_INPUT: 0x04, WRITE: 0x06 });
 
@@ -81,7 +81,7 @@ export function encodeReadResponse(fn, start, registers) {
  * standard 5 bytes are assumed and the CRC decides.
  * @param {Uint8Array} buf
  */
-export function frameLength(buf) {
+function frameLength(buf) {
   if (buf.length < 2) return 0;
   if (buf[0] !== ADDRESS) return -1;
   const fn = buf[1];

@@ -4,7 +4,6 @@ import { ChannelDriver } from '../common/channel-driver.js';
 import { gattProfile } from '../common/links.js';
 import { confirmWrite, errorText, isTimeout, orNoAnswer, round1 } from '../common/util.js';
 import {
-  CMD,
   createAssembler,
   decodeBms,
   decodeDeviceInfo,
@@ -148,7 +147,7 @@ export function buildMarstekSchema(layout, { model, hasDepthOfDischarge = false 
  * @param {string} kind
  * @param {Runtime} rt
  */
-export function settingValue(kind, rt) {
+function settingValue(kind, rt) {
   if (kind === 'backup') return rt.backupOn;
   if (kind === 'workMode') return rt.workMode;
   if (kind === 'chargeLimit') return rt.chargeLimit;
@@ -250,7 +249,7 @@ export function marstekSnapshot(rt, bms) {
   return snap;
 }
 
-export class MarstekDriver extends ChannelDriver {
+class MarstekDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -421,7 +420,7 @@ export class MarstekDriver extends ChannelDriver {
  * GATT profile (spec 2): service FF00 with write FF01 and notify FF02. JBD, KS and BLUETTI use the
  * same service with the two characteristics the other way round.
  */
-export const MARSTEK_BLE_PROFILE = gattProfile('marstek-ff00', 'FF00 (FF02/FF01)', [0xff00, 0xff02, 0xff01], 'auto');
+const MARSTEK_BLE_PROFILE = gattProfile('marstek-ff00', 'FF00 (FF02/FF01)', [0xff00, 0xff02, 0xff01], 'auto');
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const marstekDefinition = {
@@ -443,5 +442,3 @@ export const marstekDefinition = {
   create: (ctx) => new MarstekDriver(marstekDefinition, ctx),
   demo: { name: 'Marstek Venus E (demo)', chunkSize: 20, create: (link) => createMarstekSimulator(link) },
 };
-
-export { CMD };

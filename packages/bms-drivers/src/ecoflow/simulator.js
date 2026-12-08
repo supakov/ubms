@@ -1,5 +1,4 @@
-import { replier } from '../common/sim.js';
-import { every } from '../common/util.js';
+import { replier, serve } from '../common/sim.js';
 import { EcoflowCipher, KEY_TABLE_SIZE, authToken } from './crypto.js';
 import { ENVELOPE, createAssembler, encodeEnvelope, encodePacket, envelopePayload, isEnvelope, parsePacket } from './protocol.js';
 import { bool, decodeMessage, floatField, uint, varintField } from './protobuf.js';
@@ -212,25 +211,13 @@ export function createEcoflowSimulator(link, opts = {}) {
     }
   };
 
-  const assembler = createAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ c) => assembler.push(c));
-  const stopTimer =
-    stepMs > 0
-      ? every(() => {
-          step(stepMs / 1000);
-          push();
-        }, stepMs)
-      : () => {};
+  /** A timer step also sends the status. @param {number} dt */
+  const tick = (dt) => {
+    step(dt);
+    push();
+  };
+  const stop = serve(link, createAssembler({ onFrame: handle }), tick, stepMs);
   step(0);
 
-  return {
-    state,
-    received,
-    step,
-    push,
-    stop() {
-      stopTimer();
-      off();
-    },
-  };
+  return { state, received, step, push, stop };
 }

@@ -11,13 +11,7 @@ export const dalyDrivers = [dalyModbusDefinition, dalyDefinition];
 export {
   dalyDefinition,
   dalyModbusDefinition,
-  DalyClassicDriver,
-  DalyModbusDriver,
   CurrentSign,
-  classicSnapshot,
   d2Snapshot,
-  p81Snapshot,
-  VARIANT,
-  DALY_VENDOR,
 } from './driver.js';
 export { createDalySimulator, createDalyModbusSimulator } from './simulator.js';

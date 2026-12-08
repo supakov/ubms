@@ -25,13 +25,9 @@ export {
   jkBleDefinition,
   jkPbDefinition,
   jkUartDefinition,
-  JkBleDriver,
-  JkPbDriver,
-  JkUartDriver,
   jk02Snapshot,
   jk04Snapshot,
   uartSnapshot,
   deviceInfoModel,
-  uartDeviceInfo,
 } from './driver.js';
 export { createJkSimulator } from './simulator.js';

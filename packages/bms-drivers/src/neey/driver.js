@@ -2,7 +2,7 @@ import { SEVERITY_ORDER, alarm, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { gattProfile } from '../common/links.js';
-import { compact, errorText, h2, isTimeout, r, setBits, waitUntil, z } from '../common/util.js';
+import { compact, errorText, h2, isTimeout, logNames, r, setBits, waitUntil, z } from '../common/util.js';
 import {
   MAX_CELLS,
   STATUS,
@@ -58,7 +58,7 @@ import { createNeeySimulator } from './simulator.js';
  * @typedef {import('@ubms/bms-core/settings').SettingsSchema} SettingsSchema
  */
 
-export const NEEY_VENDOR = 'NEEY';
+const NEEY_VENDOR = 'NEEY';
 
 /** Default names start with these (spec 11.1); no other ubms family uses them. */
 export const NAME_PREFIXES = Object.freeze(['GW-', 'EK-']);
@@ -514,7 +514,7 @@ export class NeeyBleDriver extends ChannelDriver {
     const d = describe(req);
     this.settingsRequests++;
     this.settingsRequestAt = Date.now();
-    return this.channel.requestUnqueued(req, { match: isSettingsFrame, timeout, name: d?.name, decode: d?.decode });
+    return this.channel.requestUnqueued(req, { match: isSettingsFrame, timeout, ...logNames(d) });
   }
 
   /**
@@ -609,8 +609,7 @@ export class NeeyBleDriver extends ChannelDriver {
         await this.channel.exclusive(() => this.#requestSettings(SETTINGS_TIMEOUT_MS)).catch((err) => this.log?.warn(`NEEY settings request for the stream: ${errorText(err)}`));
       } else {
         const req = cellInfoRequest(this.checksum);
-        const d = describe(req);
-        await this.channel.send(req, { name: d?.name, decode: d?.decode });
+        await this.channel.send(req, logNames(describe(req)));
       }
     }
     if (!this.variantConfirmed && this.settingsRequests < MAX_VARIANT_REQUESTS && now - this.settingsRequestAt >= VARIANT_RETRY_MS) {
@@ -628,7 +627,7 @@ export class NeeyBleDriver extends ChannelDriver {
       const req = deviceInfoRequest(this.checksum);
       const d = describe(req);
       try {
-        await this.channel.request(req, { match: isDeviceInfoFrame, timeout: PROBE_ATTEMPT_MS, name: d?.name, decode: d?.decode });
+        await this.channel.request(req, { match: isDeviceInfoFrame, timeout: PROBE_ATTEMPT_MS, ...logNames(d) });
       } catch (err) {
         if (!this.device) throw err;
         this.log?.warn(`NEEY device info: ${errorText(err)}`);
@@ -687,7 +686,7 @@ export class NeeyBleDriver extends ChannelDriver {
       await waitUntil(this.lastWriteAt + WRITE_GAP_MS);
       const before = this.settingsFrames;
       try {
-        const ack = await this.channel.requestUnqueued(bytes, { match: isAckFor(w.command, w.register), timeout: ACK_TIMEOUT_MS, name: d?.name, decode: d?.decode });
+        const ack = await this.channel.requestUnqueued(bytes, { match: isAckFor(w.command, w.register), timeout: ACK_TIMEOUT_MS, ...logNames(d) });
         const echo = parseShortAnswer(ack).rawValue;
         this.logEvent(`NEEY: write acknowledged, register ${h2(w.register)}, value bytes ${echo}`);
       } catch (err) {
@@ -713,11 +712,6 @@ export class NeeyBleDriver extends ChannelDriver {
       // Still no frame after the write: the cached one holds the values from before it.
       if (this.settingsFrames === before) this.settingsAt = 0;
     });
-  }
-
-  dispose() {
-    this.offFrame?.();
-    super.dispose();
   }
 }
 

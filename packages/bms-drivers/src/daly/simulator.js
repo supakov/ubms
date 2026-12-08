@@ -1,6 +1,6 @@
 import { setU16be, setU32be, u16be, u32be } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
-import { extremes, serve } from '../common/sim.js';
+import { extremes, send, serve } from '../common/sim.js';
 import { encodeReadResponse, withModbusCrc } from '../common/modbus.js';
 import {
   CMD,
@@ -38,14 +38,6 @@ import {
  */
 
 /** @typedef {import('@ubms/transport').Link} Link */
-
-/**
- * @param {Link} device
- * @param {Uint8Array} bytes
- */
-function send(device, bytes) {
-  device.write(bytes).catch(() => {});
-}
 
 /**
  * Battery state shared by both simulators.

@@ -1,5 +1,6 @@
 import { SimBattery } from '../common/sim-battery.js';
-import { serve } from '../common/sim.js';
+import { send, serve } from '../common/sim.js';
+import { tempToRaw } from '../common/util.js';
 import {
   APP_KEY,
   APP_KEY_RESULT,
@@ -19,7 +20,6 @@ import {
   isRequestFrame,
   parseMac,
   passwordCipher,
-  tempToRaw,
 } from './protocol.js';
 import { UP_FN, UP_STATUS_END, UP_STATUS_START, createUpAssembler, encodeUp } from './up.js';
 
@@ -48,14 +48,6 @@ import { UP_FN, UP_STATUS_END, UP_STATUS_START, createUpAssembler, encodeUp } fr
  */
 
 /** @typedef {import('@ubms/transport').Link} Link */
-
-/**
- * @param {Link} device
- * @param {Uint8Array} bytes
- */
-function send(device, bytes) {
-  device.write(bytes).catch(() => {});
-}
 
 /** Production date 2024-05-17 as the u16 of spec 9.5. */
 const DEMO_DATE = ((2024 - 2000) << 9) | (5 << 5) | 17;

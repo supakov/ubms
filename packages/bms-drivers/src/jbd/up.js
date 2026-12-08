@@ -18,7 +18,7 @@ export const UP_FN = Object.freeze({ READ: 0x78, WRITE: 0x79, PACK_STATUS: 0x45 
 export const UP_STATUS_START = 0x1000;
 export const UP_STATUS_END = 0x10a0;
 /** Smallest status block that still carries the cell count at data offset 66 (spec 11.5). */
-export const UP_MIN_STATUS_LENGTH = 70;
+const UP_MIN_STATUS_LENGTH = 70;
 /** Largest data field accepted by the assembler (the status answer has 150 to 158 bytes). */
 const UP_MAX_DATA = 512;
 
@@ -26,7 +26,7 @@ export const UP_DEFAULT_ADDRESS = 1;
 export const UP_MAX_ADDRESS = 247;
 
 /** Temperatures: degrees C = (raw - 500) / 10 (spec 6.10). @param {number} raw */
-export const upTemp = (raw) => r((raw - 500) / 10, 1);
+const upTemp = (raw) => r((raw - 500) / 10, 1);
 
 /** @param {ArrayLike<number>} b @param {number} i */
 const u32 = (b, i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
@@ -61,7 +61,7 @@ export function encodeUp(address, fn, start, end, data = []) {
 export const encodeUpStatusRequest = (address) => encodeUp(address, UP_FN.READ, UP_STATUS_START, UP_STATUS_END);
 
 /** @param {Uint8Array} f */
-export function upCrcOk(f) {
+function upCrcOk(f) {
   if (f.length < 10) return false;
   const n = f.length - 2;
   return crc16Modbus(f, 0, n) === (f[n] | (f[n + 1] << 8));
@@ -97,7 +97,7 @@ export function createUpAssembler({ address, onFrame, onDiscard }) {
  * alarm bit lists and the meaning of the trailing 30 byte string are unverified (spec 6.10, 9.9).
  * @param {Uint8Array} d data bytes
  */
-export function parseUpStatus(d) {
+function parseUpStatus(d) {
   /** @type {Record<string, any>} */
   const st = {
     totalVoltage: r(u16(d, 0) * 0.01, 2),

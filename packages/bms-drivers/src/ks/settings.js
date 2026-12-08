@@ -35,10 +35,10 @@ const FULL_NOTE = msg('Cell voltage that the BMS treats as full (meaning taken f
 const PERCENT_ORDER = msg('The SOC voltages must fall from 80 % to 20 %');
 
 /** First register of each settings block (spec 3.4 to 3.7). */
-export const BLOCK_START = Object.freeze({ [FN.BASIC]: 0x10, [FN.VOLTAGE]: 0x20, [FN.TEMPERATURE]: 0x30, [FN.CURRENT]: 0x40 });
+const BLOCK_START = Object.freeze({ [FN.BASIC]: 0x10, [FN.VOLTAGE]: 0x20, [FN.TEMPERATURE]: 0x30, [FN.CURRENT]: 0x40 });
 
 /** Registers kept in the status frame (spec 3.1, 4). */
-export const STATUS_REGISTERS = Object.freeze({ 0x1a: 'nominalAh', 0x1b: 'cycleAh', 0x1c: 'fullAh' });
+const STATUS_REGISTERS = Object.freeze({ 0x1a: 'nominalAh', 0x1b: 'cycleAh', 0x1c: 'fullAh' });
 
 /** Whether the fields built next are writable (set by buildKsSchema). */
 let writable = false;
@@ -162,7 +162,7 @@ export function buildKsSchema(opts = {}) {
  * @param {SettingField} f
  * @param {number} raw
  */
-export function rawToValue(f, raw) {
+function rawToValue(f, raw) {
   return round((raw - (f.meta.offset ?? 0)) * f.meta.scale, Math.max(f.decimals ?? 3, 3));
 }
 

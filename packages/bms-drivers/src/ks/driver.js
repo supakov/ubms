@@ -3,7 +3,7 @@ import { FrameChannel } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile } from '../common/links.js';
-import { alarmsFromBits, clamp, confirmWrite, errorText, h2, isTimeout, orNoAnswer } from '../common/util.js';
+import { alarmsFromBits, clamp, confirmWrite, errorText, h2, isTimeout, logNames, orNoAnswer } from '../common/util.js';
 import {
   FET,
   FN,
@@ -199,8 +199,7 @@ export class KsDriver extends ChannelDriver {
    */
   #read(fn, { timeout = TIMEOUT_MS, retries = 0 } = {}) {
     const bytes = encodeRead(fn);
-    const d = describe(bytes, 'tx');
-    return this.channel.requestUnqueued(bytes, { match: (f) => f[1] === fn, timeout, retries, name: d?.name, decode: d?.decode });
+    return this.channel.requestUnqueued(bytes, { match: (f) => f[1] === fn, timeout, retries, ...logNames(describe(bytes, 'tx')) });
   }
 
   /** Read and check the status. Only call inside `this.channel.exclusive()`. */
@@ -358,8 +357,7 @@ export class KsDriver extends ChannelDriver {
     const expected = f.type === 'boolean' ? raw === 1 : raw;
     await this.channel.exclusive(async () => {
       const bytes = encodeWrite(f.meta.register, raw);
-      const d = describe(bytes, 'tx');
-      await this.link.write(bytes, { name: d?.name, decode: d?.decode });
+      await this.link.write(bytes, logNames(describe(bytes, 'tx')));
       const { ok, now } = await confirmWrite({
         tries: READBACK_TRIES,
         settleMs: WRITE_SETTLE_MS,

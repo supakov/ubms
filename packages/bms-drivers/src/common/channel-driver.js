@@ -1,8 +1,9 @@
 import { BaseDriver, msg } from '@ubms/bms-core';
 
 /**
- * Base class of the built in drivers. They keep their FrameChannel in `this.channel`, and a
- * driver with a fixed settings schema keeps it in `this.schema` (its fields in `this.fields`).
+ * Base class of the built in drivers. They keep their FrameChannel in `this.channel` (the
+ * unsubscribe function of a frame listener, if any, in `this.offFrame`), and a driver with a
+ * fixed settings schema keeps it in `this.schema` (its fields in `this.fields`).
  * Internal to bms-drivers: plugins extend BaseDriver (docs/plugins.md), whose defaults do not
  * change.
  */
@@ -37,6 +38,7 @@ export class ChannelDriver extends BaseDriver {
   }
 
   dispose() {
+    this.offFrame?.();
     this.channel?.stop();
     super.dispose();
   }

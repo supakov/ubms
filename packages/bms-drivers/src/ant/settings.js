@@ -490,7 +490,7 @@ export function storeBlock(image, address, data) {
  * @param {number} address
  * @param {number} size 2 or 4
  */
-export function rawRegister(image, address, size) {
+function rawRegister(image, address, size) {
   let raw = 0;
   for (let i = size - 1; i >= 0; i--) {
     const b = image.get(address + i);
@@ -558,7 +558,7 @@ export function valueToRaw(meta, value) {
  * @param {Map<number, number>} image
  * @param {{ capacityUnit?: number }} [ctx] unit of the u32 capacity registers in Ah per raw step
  */
-export function decodeField(f, image, ctx = {}) {
+function decodeField(f, image, ctx = {}) {
   const meta = /** @type {RegisterMeta} */ (f.meta);
   if (meta.format === 'ascii') {
     const bytes = [];

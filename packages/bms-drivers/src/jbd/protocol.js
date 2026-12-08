@@ -1,5 +1,5 @@
 import { FrameAssembler, hex } from '@ubms/transport';
-import { h2, r, z } from '../common/util.js';
+import { h2, r, tempFromRaw, z } from '../common/util.js';
 
 /**
  * JBD (Jiabaida) smart BMS "DD A5" protocol and the "FF AA" commands of the newer Bluetooth
@@ -18,8 +18,8 @@ import { h2, r, z } from '../common/util.js';
 /** Protocol variants (labels of the test vectors, spec 11.6). */
 export const VARIANT = Object.freeze({ JBD: 'JBD', DAREN: 'DAREN', UP: 'JBD_UP' });
 
-export const START = 0xdd;
-export const END = 0x77;
+const START = 0xdd;
+const END = 0x77;
 export const OP_READ = 0xa5;
 export const OP_WRITE = 0x5a;
 
@@ -89,10 +89,7 @@ export const ROOT_PASSWORD = 'JBDbtpwd!@#2023';
 export const APP_KEY_RESULT = Object.freeze({ PASSWORD_REQUIRED: 0x00, REJECTED: 0x01, NO_PASSWORD: 0x02 });
 
 /** Longest DD frame: 7 bytes of framing plus a 255 byte data field (spec 3.5). */
-export const MAX_FRAME = 262;
-
-/** Offset of degrees C in the 0.1 K temperature encoding (spec 0, 9.7). */
-export const KELVIN_OFFSET = 2731;
+const MAX_FRAME = 262;
 
 /**
  * Big endian u16 without a bounds check (missing bytes read as 0), shared with up.js.
@@ -135,7 +132,7 @@ export function ddChecksum(bytes, from, to) {
  * @param {number} from
  * @param {number} to exclusive
  */
-export function ffaaChecksum(bytes, from, to) {
+function ffaaChecksum(bytes, from, to) {
   let s = 0;
   for (let i = from; i < to; i++) s += bytes[i];
   return s & 0xff;
@@ -172,7 +169,7 @@ export const encodeRead = (register) => encodeDd(OP_READ, register);
  * @param {number} register
  * @param {ArrayLike<number>} data
  */
-export const encodeWrite = (register, data) => encodeDd(OP_WRITE, register, data);
+const encodeWrite = (register, data) => encodeDd(OP_WRITE, register, data);
 
 /**
  * Write a 16-bit register value (big endian, spec 6.6).
@@ -296,7 +293,7 @@ export const isModulePassword = (v) => typeof v === 'string' && /^[0-9A-Za-z]{6}
  * Total length of a DD frame that starts the buffer: 7 + data length (spec 3.5).
  * @param {Uint8Array} buf
  */
-export const ddLength = (buf) => (buf.length < 4 ? 0 : 7 + buf[3]);
+const ddLength = (buf) => (buf.length < 4 ? 0 : 7 + buf[3]);
 
 /**
  * Framing and checksum of a complete DD frame (request or answer).
@@ -309,7 +306,7 @@ export function isValidDd(f) {
 }
 
 /** @param {Uint8Array} f */
-export function isValidFfaa(f) {
+function isValidFfaa(f) {
   if (f.length < 5 || f[0] !== 0xff || f[1] !== 0xaa || f.length !== 5 + f[3]) return false;
   return f[4 + f[3]] === ffaaChecksum(f, 2, 4 + f[3]);
 }
@@ -317,7 +314,7 @@ export function isValidFfaa(f) {
 /** @param {Uint8Array} f */
 export const isFfaaFrame = (f) => f.length >= 5 && f[0] === 0xff && f[1] === 0xaa;
 /** @param {Uint8Array} f */
-export const isDdFrame = (f) => f.length >= 7 && f[0] === START;
+const isDdFrame = (f) => f.length >= 7 && f[0] === START;
 /** A request echoed by an RS485 adapter or a module: byte 1 is the operation. @param {Uint8Array} f */
 export const isRequestFrame = (f) => isDdFrame(f) && (f[1] === OP_READ || f[1] === OP_WRITE);
 
@@ -355,11 +352,6 @@ export function createJbdAssembler({ onFrame, onDiscard, staleMs = 1500 }) {
 // Value helpers
 // ---------------------------------------------------------------------------------------------
 
-/** 0.1 K to degrees C (spec 9.7). @param {number} raw */
-export const tempFromRaw = (raw) => r((raw - KELVIN_OFFSET) / 10, 1);
-/** Degrees C to 0.1 K (spec 7.6). @param {number} c */
-export const tempToRaw = (c) => Math.round(c * 10) + KELVIN_OFFSET;
-
 /**
  * Production date u16 (spec 9.5): day bits 4..0, month bits 8..5, year 2000 + bits 15..9.
  * @param {number} raw
@@ -374,7 +366,7 @@ export function dateFromRaw(raw) {
 }
 
 /** Software version byte: high nibble major, low nibble minor (spec 9.6). @param {number} raw */
-export const versionFromRaw = (raw) => `${raw >> 4}.${raw & 0x0f}`;
+const versionFromRaw = (raw) => `${raw >> 4}.${raw & 0x0f}`;
 
 /**
  * Indexes of the set bits.
@@ -434,9 +426,9 @@ export const TAIL_ALARMS = Object.freeze([
 ]);
 
 /** Minimum data length of a 0x03 answer without NTC words (spec 6.1). */
-export const BASIC_MIN_LENGTH = 23;
+const BASIC_MIN_LENGTH = 23;
 /** Length of the V11 extension tail (spec 6.2). */
-export const TAIL_LENGTH = 9;
+const TAIL_LENGTH = 9;
 /** Plausible NTC range of the detection rule, degrees C (spec 11.2 step 3). */
 export const TEMP_MIN = -50;
 export const TEMP_MAX = 150;
@@ -560,7 +552,7 @@ export function parseHardwareVersion(d) {
 }
 
 /** Keys of the protection counters 0xAA in data order (spec 6.5). */
-export const ERROR_COUNT_KEYS = Object.freeze([
+const ERROR_COUNT_KEYS = Object.freeze([
   'shortCircuit',
   'chargeOvercurrent',
   'dischargeOvercurrent',
@@ -725,7 +717,7 @@ export function shuntFromRaw(raw, { unit100 = false } = {}) {
  * @param {Uint8Array} data
  * @param {{ unit100?: boolean }} [opts]
  */
-export function decodeRegister(register, data, opts = {}) {
+function decodeRegister(register, data, opts = {}) {
   const def = REGISTERS[register];
   if (!def) return { raw: hex(data) };
   /** @type {Record<string, any>} */

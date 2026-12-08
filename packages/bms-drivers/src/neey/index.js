@@ -40,7 +40,6 @@ export const neeyDrivers = [neeyBleDefinition];
 export {
   neeyBleDefinition,
   NeeyBleDriver,
-  NEEY_VENDOR,
   NAME_PATTERN,
   NAME_PREFIXES,
   balancerStateText,

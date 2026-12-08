@@ -17,7 +17,7 @@ import {
 import { createJkBalancerRs485Simulator } from '../src/jk/balancer-simulator.js';
 import { createJkSimulator, jkDrivers } from '../src/jk/index.js';
 import { drivers } from '../src/index.js';
-import { assertClose, fakeBleHandle, fakeSerialPort, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
+import { assertClose, fakeBleHandle, fakeSerialPort, linkSession, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: string, hex: string, expected: Record<string, any> }>} */
 const vectors = loadVectors('jk-balancer');
@@ -732,15 +732,9 @@ test('RS485 driver: more cells configured than wired, the balancer is still foun
 });
 
 test('demo: the RS485 balancer simulator connects like the app demo', async () => {
-  const log = new ProtocolLog();
   const def = jkBalancerRs485Definition;
-  const { host, device } = createLinkPair({ log, name: def.demo?.name, kind: 'demo', latencyMs: 15, deviceChunkSize: def.demo?.chunkSize ?? 0 });
-  await device.open();
-  const sim = /** @type {any} */ (def.demo?.create(device));
-  const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 200 });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
+  const demo = /** @type {any} */ (def.demo);
+  const { session, host, snapshots, close } = await linkSession({ drivers, linkName: demo.name, kind: 'demo', latencyMs: 15, chunk: demo.chunkSize ?? 0, attach: demo.create });
   try {
     await session.connect({ kind: 'link', link: host, selection: def.id });
     assert.equal(session.state, 'connected');
@@ -748,7 +742,6 @@ test('demo: the RS485 balancer simulator connects like the app demo', async () =
     assert.equal(snapshots[0].cells.length, 16);
     assert.ok(snapshots[0].voltage > 50 && snapshots[0].voltage < 56);
   } finally {
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });

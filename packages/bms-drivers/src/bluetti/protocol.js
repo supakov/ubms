@@ -17,7 +17,7 @@ import { h4 } from '../common/util.js';
  * encryption.js.
  */
 
-export const ADDRESS = 0x01;
+const ADDRESS = 0x01;
 
 export const FN = Object.freeze({ READ: 0x03, WRITE: 0x06, WRITE_MULTI: 0x10 });
 

@@ -6,6 +6,15 @@ import { every } from './util.js';
  */
 
 /**
+ * Write on the device side at once; write errors (a closed link) are ignored.
+ * @param {Link} device
+ * @param {Uint8Array} bytes
+ */
+export function send(device, bytes) {
+  device.write(bytes).catch(() => {});
+}
+
+/**
  * Answer function of a simulator: writes `bytes` to the device side of the link after `delayMs`
  * (0: at once) unless the link is closed by then. With `chunk` the answer goes out in writes of
  * that many bytes (one notification each, as from a Bluetooth module), checked before each.

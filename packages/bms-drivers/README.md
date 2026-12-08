@@ -20,16 +20,19 @@ Families never import each other. What two of them need lives in `common/`:
 
 - `channel-driver.js`: `ChannelDriver`, the base class of the built in drivers (a `BaseDriver`
   with the settings schema in `this.schema`, `writableField()`, `logWarn()`, and a `dispose()`
-  that stops `this.channel`); plugins keep extending `BaseDriver`;
-- `util.js`: numbers and texts (`clamp`, `h2`, `asciiField`, `mostSevere`, ...), alarm bit
-  mapping, request errors (`isTimeout`, `orNoAnswer`) and the read-back after a write
-  (`confirmWrite`);
+  that unsubscribes `this.offFrame` and stops `this.channel`); plugins keep extending
+  `BaseDriver`;
+- `util.js`: numbers and texts (`clamp`, `h2`, `asciiField`, `mostSevere`, the 0.1 K
+  temperatures, ...), alarm bit mapping, request errors (`isTimeout`, `orNoAnswer`,
+  `codedError`), the bus address option, request pacing (`paced`), log names of a frame
+  (`logNames`) and the read-back after a write (`confirmWrite`);
 - `modbus.js`: plain Modbus RTU framing (CRC in either byte order, encoders, frame lengths,
   assemblers), without device knowledge;
 - `links.js`: `gattProfile()` and `serialProfile()` for the definitions;
 - `validators.js`: cross-field checks of the settings schemas;
 - `labels.js`: the numbered temperature labels;
-- `sim.js`, `sim-battery.js`: simulator plumbing (`replier`, `serve`) and the battery model;
+- `sim.js`, `sim-battery.js`: simulator plumbing (`send`, `replier`, `serve`) and the battery
+  model;
 - `crypto.js`, `ecc.js`, `key-files.js`: ciphers, elliptic curves and the key files of the
   desktop app.
 

@@ -748,7 +748,7 @@ export function decodeJkSettings(schema, sources) {
  * @param {SettingField} f
  * @param {any} value
  */
-export function rawValue(f, value) {
+function rawValue(f, value) {
   if (f.type === 'boolean') return value ? 1 : 0;
   const scale = f.meta?.scale ?? 1;
   return Math.round(Number(value) / scale);

@@ -3,7 +3,7 @@ import { FrameChannel, sleep } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
-import { asNoAnswer, clamp, errorText, isSerialLink, isTimeout } from '../common/util.js';
+import { addressOption, asNoAnswer, clamp, errorText, isSerialLink, isTimeout, logNames } from '../common/util.js';
 import {
   ASCII_CMD,
   ASCII_VER,
@@ -93,27 +93,18 @@ import { createSeplosV2BleSimulator, createSeplosV2Simulator, createSeplosV3Simu
  * @typedef {import('@ubms/bms-core/settings').SettingsSchema} SettingsSchema
  */
 
-export const SEPLOS_VENDOR = 'Seplos';
+const SEPLOS_VENDOR = 'Seplos';
 
-export const VARIANT = Object.freeze({ V2_ASCII: 'SEPLOS_V2_ASCII', V2_BLE: 'SEPLOS_V2_BLE', V3: 'SEPLOS_V3_MODBUS' });
+const VARIANT = Object.freeze({ V2_ASCII: 'SEPLOS_V2_ASCII', V2_BLE: 'SEPLOS_V2_BLE', V3: 'SEPLOS_V3_MODBUS' });
 
 /** V2 Bluetooth names: BP and the two digit DIP address (spec 2.1, 11.1). */
-export const V2_BLE_NAME = /^BP\d{2}$/;
+const V2_BLE_NAME = /^BP\d{2}$/;
 /** V3 Bluetooth names (spec 11.1). 'ST' is matched by aiobmsble but too generic to use. */
 const V3_NAME_PATTERNS = Object.freeze([/^SP\d{2}B/, /^SP1\d{2}B/, /^XZH/, /^CSY/]);
 
 const NO_ANSWER = msg('No answer from the BMS. It may be asleep or out of range.');
 
 const BAD_ANSWER = msg('The BMS sent an answer that could not be decoded');
-
-/**
- * RS485 address from the connection options, or undefined when none was given.
- * @param {Record<string, any> | undefined} options
- */
-function addressOption(options) {
-  const a = Number(options?.address);
-  return Number.isInteger(a) && a >= 0 && a <= 255 ? a : undefined;
-}
 
 /**
  * Error of a poll: a lost answer, a refusal of the BMS, or an answer that does not decode (the
@@ -324,7 +315,7 @@ const trim = (s) => s.replace(/[\s\0]+$/, '');
  * @param {Record<string, any>} t
  * @param {number} lenid
  */
-export function telemetryLayout(t, lenid) {
+function telemetryLayout(t, lenid) {
   const m = t.cellCount;
   const n = t.tempCount;
   if (m < 1 || m > 24 || n < 1 || n > 8 || t.customCount !== 10) return false;
@@ -346,14 +337,14 @@ export function plausibleTelemetry(t, lenid) {
 /** Timeouts of the V2 ASCII requests (spec 4.1): 500 ms per the document, 1.5 s for the long answers at 9600. */
 const ASCII_TIMEOUT = 1500;
 
-export class SeplosV2AsciiDriver extends ChannelDriver {
+class SeplosV2AsciiDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
    */
   constructor(definition, ctx) {
     super(definition, ctx);
-    this.address = addressOption(ctx.options) ?? 0;
+    this.address = addressOption(ctx.options, 0, 255) ?? 0;
     /** Command of the request in flight, names the answer in the log. @type {number | undefined} */
     this.pendingCommand = undefined;
     this.channel = new FrameChannel(ctx.link, {
@@ -392,8 +383,7 @@ export class SeplosV2AsciiDriver extends ChannelDriver {
         },
         timeout,
         retries,
-        name: d?.name,
-        decode: d?.decode,
+        ...logNames(d),
       });
       const p = /** @type {import('./protocol-v2.js').AsciiFrame} */ (parseAscii(frame));
       if (p.cid2 !== RTN.OK) {
@@ -556,11 +546,11 @@ const PARALLEL_EVERY = 3;
  * 0x61 answer plausible for detection (spec 11.2): M up to 24, P = 8, SOC up to 100 %.
  * @param {Record<string, any>} d
  */
-export function plausibleSingle(d) {
+function plausibleSingle(d) {
   return d.cellCount >= 1 && d.cellCount <= 24 && d.tempCount >= 1 && d.tempCount <= 8 && d.eventCount === 8 && (d.soc === undefined || d.soc <= 100);
 }
 
-export class SeplosV2BleDriver extends ChannelDriver {
+class SeplosV2BleDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -603,8 +593,7 @@ export class SeplosV2BleDriver extends ChannelDriver {
       },
       timeout,
       retries,
-      name: d?.name,
-      decode: d?.decode,
+      ...logNames(d),
     });
     const p = /** @type {import('./protocol-v2.js').BleFrame} */ (parseBleFrame(frame));
     if (p.b4 !== RTN.OK) {
@@ -776,7 +765,7 @@ class ModbusException extends Error {
  */
 export const plausiblePia = (p) => p.voltage >= 5 && p.voltage <= 70 && p.avgCellVoltage >= 1.5 && p.avgCellVoltage <= 4.5 && p.soc <= 100 && p.soh <= 100;
 
-export class SeplosV3Driver extends ChannelDriver {
+class SeplosV3Driver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -785,7 +774,7 @@ export class SeplosV3Driver extends ChannelDriver {
     super(definition, ctx);
     this.serial = isSerialLink(ctx.link);
     this.timing = this.serial ? V3_TIMING.serial : V3_TIMING.ble;
-    this.configured = addressOption(ctx.options);
+    this.configured = addressOption(ctx.options, 0, 255);
     /** Telemetry address: 0x00 over Bluetooth, the configured or detected address on RS485. */
     this.address = this.serial ? (this.configured ?? ADDRESS.MASTER) : ADDRESS.MASTER;
     /** @type {number | undefined} */
@@ -873,8 +862,7 @@ export class SeplosV3Driver extends ChannelDriver {
         match: (f) => f[0] === address && (f[1] === fn || f[1] === (fn | 0x80)),
         timeout,
         retries,
-        name: d?.name,
-        decode: d?.decode,
+        ...logNames(d),
       });
       if (frame[1] & 0x80) {
         this.logWarn(`Seplos V3: exception ${frame[2]} for 0x${start.toString(16).toUpperCase()} at address ${address}`);
@@ -903,8 +891,7 @@ export class SeplosV3Driver extends ChannelDriver {
       match: (f) => f[0] === address && (f[1] === fn || f[1] === (fn | 0x80)),
       timeout,
       retries,
-      name: d?.name,
-      decode: d?.decode,
+      ...logNames(d),
     });
     if (frame[1] & 0x80) {
       this.logWarn(`Seplos V3: write to 0x${start.toString(16).toUpperCase()} refused with exception ${frame[2]}`);

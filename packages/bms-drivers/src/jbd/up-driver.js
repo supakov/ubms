@@ -3,7 +3,7 @@ import { FrameChannel } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { serialProfile } from '../common/links.js';
-import { errorText, waitUntil } from '../common/util.js';
+import { addressOption, codedError, errorText, logNames, paced } from '../common/util.js';
 import { JBD_VENDOR } from './driver.js';
 import { VARIANT } from './protocol.js';
 import { UP_DEFAULT_ADDRESS, UP_MAX_ADDRESS, createUpAssembler, describeUp, encodeUpStatusRequest, parseUpFrame, upStatusProblem } from './up.js';
@@ -195,9 +195,8 @@ export class JbdUpDriver extends ChannelDriver {
    */
   constructor(definition, ctx) {
     super(definition, ctx);
-    const a = Number(ctx.options?.address ?? UP_DEFAULT_ADDRESS);
     /** Pack address 1..247 (spec 2.3); other values fall back to 1. */
-    this.address = Number.isInteger(a) && a >= 1 && a <= UP_MAX_ADDRESS ? a : UP_DEFAULT_ADDRESS;
+    this.address = addressOption(ctx.options, 1, UP_MAX_ADDRESS) ?? UP_DEFAULT_ADDRESS;
     this.channel = new FrameChannel(ctx.link, { createAssembler: (h) => createUpAssembler({ address: this.address, ...h }), describe: describeUp, log: ctx.log }).start();
     /** @type {Record<string, any> | null} */
     this.status = null;
@@ -214,21 +213,13 @@ export class JbdUpDriver extends ChannelDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async #readStatus({ timeout = UP_TIMEOUT_MS, retries = 1 } = {}) {
-    await waitUntil(this.lastIoAt + UP_GAP_MS);
     const req = encodeUpStatusRequest(this.address);
-    const d = describeUp(req);
-    let f;
-    try {
-      f = await this.channel.requestUnqueued(req, { match: (fr) => fr[0] === this.address && fr[1] === req[1] && fr[6] * 256 + fr[7] > 0, timeout, retries, name: d?.name, decode: d?.decode });
-    } finally {
-      this.lastIoAt = Date.now();
-    }
+    const match = (/** @type {Uint8Array} */ fr) => fr[0] === this.address && fr[1] === req[1] && fr[6] * 256 + fr[7] > 0;
+    const f = await paced(this, UP_GAP_MS, () => this.channel.requestUnqueued(req, { match, timeout, retries, ...logNames(describeUp(req)) }));
     const problem = upStatusProblem(f, this.address);
     if (problem) {
       this.logWarn(`JBD UP status ignored: ${problem}`);
-      const err = new Error(msg('The BMS sent implausible data'));
-      /** @type {any} */ (err).code = 'IMPLAUSIBLE';
-      throw err;
+      throw codedError(msg('The BMS sent implausible data'), 'IMPLAUSIBLE');
     }
     const st = /** @type {Record<string, any>} */ (parseUpFrame(f).status);
     this.status = st;

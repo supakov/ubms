@@ -1,7 +1,7 @@
 import { field, buildSchema, relation, msg } from '@ubms/bms-core';
-import { r } from '../common/util.js';
+import { r, tempFromRaw, tempToRaw } from '../common/util.js';
 import { allOf, packWarning } from '../common/validators.js';
-import { AFE, CONTROL, FUNC_UNIT_BIT, REGISTERS, VARIANT, dateFromRaw, isModulePassword, parseMac, formatMac, scaledValue, shuntFromRaw, tempFromRaw, tempToRaw } from './protocol.js';
+import { AFE, CONTROL, FUNC_UNIT_BIT, REGISTERS, VARIANT, dateFromRaw, isModulePassword, parseMac, formatMac, scaledValue, shuntFromRaw } from './protocol.js';
 
 /**
  * JBD settings schema and raw/engineering conversion (docs/protocols/jbd.md section 7, "spec").
@@ -336,7 +336,7 @@ export const word = (d) => ((d[0] << 8) | d[1]) >>> 0;
  * @param {{ unit100?: boolean }} [opts]
  * @returns {any} undefined when the register was not read
  */
-export function fieldValue(f, regs, { unit100 = false } = {}) {
+function fieldValue(f, regs, { unit100 = false } = {}) {
   const m = f.meta ?? {};
   const d = m.register !== undefined ? regs.get(m.register) : undefined;
   if (!d) return undefined;

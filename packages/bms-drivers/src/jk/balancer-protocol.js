@@ -25,10 +25,10 @@ import { DATA_FRAME_LENGTH, FRAME_TYPE, cellStatistics, parseDeviceInfo, softwar
 export const BAL_VARIANT = Object.freeze({ JK04: 'JK04', RS485: 'JK_BALANCER_RS485' });
 
 /** Request header (host to balancer), spec 3.2. */
-export const BAL_REQUEST_HEADER = Object.freeze([0x55, 0xaa]);
+const BAL_REQUEST_HEADER = Object.freeze([0x55, 0xaa]);
 /** Answer header (balancer to host), spec 3.3. */
-export const BAL_ANSWER_HEADER = Object.freeze([0xeb, 0x90]);
-export const BAL_REQUEST_LENGTH = 7;
+const BAL_ANSWER_HEADER = Object.freeze([0xeb, 0x90]);
+const BAL_REQUEST_LENGTH = 7;
 /** Every answer has 74 bytes, there is no length field (spec 3.3). */
 export const BAL_ANSWER_LENGTH = 74;
 

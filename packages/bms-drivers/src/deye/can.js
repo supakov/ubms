@@ -24,7 +24,7 @@ import { batteryTypeText } from './protocol.js';
 export const PCS_BITRATE = 500000;
 
 /** Bank frames (spec 6.2, 6.3). */
-export const BANK_ID = Object.freeze({
+const BANK_ID = Object.freeze({
   LIMITS: 0x351,
   SOC: 0x355,
   MEASURE: 0x356,
@@ -56,10 +56,10 @@ export const PACK_BASE = Object.freeze({
 });
 
 /** Frames other nodes send on the same bus (spec 5.2); ubms sends none of them. */
-export const INVERTER_ID = Object.freeze({ HEARTBEAT: 0x305, USB_CONTROL: 0x306, IDENTITY: 0x307 });
+const INVERTER_ID = Object.freeze({ HEARTBEAT: 0x305, USB_CONTROL: 0x306, IDENTITY: 0x307 });
 
 /** Packs per identifier base covered by the sources (spec 3.3.1). */
-export const MAX_PACKS = 32;
+const MAX_PACKS = 32;
 
 const BANK_NAMES = /** @type {Record<number, string>} */ ({
   0x351: 'limits',
@@ -304,7 +304,7 @@ function decodePack(base, d) {
  * @param {number} wire
  * @param {'deye'|'victron'} profile
  */
-export function currentFromWire(wire, profile) {
+function currentFromWire(wire, profile) {
   const v = profile === 'victron' ? wire : -wire;
   return v === 0 ? 0 : round(v, 1);
 }
@@ -430,7 +430,7 @@ export function faultAlarms(list) {
 /** Bit 10, which the shifting firmware clears in every per-pack identifier from 0x400 on. */
 const SHIFT = 0x400;
 /** Frames whose payload only a shifted frame carries, needed before anything is remapped ([VP]). */
-export const SHIFT_EVIDENCE = 2;
+const SHIFT_EVIDENCE = 2;
 /** Fastest plausible growth of the energy counters of one pack ([VP]: 30 kW), in Wh per ms. */
 const ENERGY_WH_PER_MS = 30000 / 3600 / 1000;
 /** Allowance for the rounding of the energy counters, Wh ([VP]). */
@@ -440,7 +440,7 @@ const ENERGY_ALLOWANCE_WH = 10;
  * pack every 5.3 s (spec 4.3): a frame that follows the previous one on its identifier within this
  * time comes from a once per second sender.
  */
-export const REPEAT_MS = 2500;
+const REPEAT_MS = 2500;
 /** Bank SOC (0x355) agrees with the mean SOC of the packs (0x150) within this many percent. */
 const SOC_AGREEMENT = 5;
 /** Bank voltage (0x356) agrees with the mean pack voltage (0x150) within this many volts. */
@@ -502,7 +502,7 @@ function textShape(d) {
  * - 0x350..0x36F when no bank frame uses the identifier. Bank identifiers that collide with the
  *   0x750 frame of an existing pack are checked by `DeyeCanState` instead.
  */
-export class ShiftedIdLayout {
+class ShiftedIdLayout {
   constructor() {
     this.active = false;
     this.documented = false;
@@ -837,7 +837,7 @@ export class DeyeCanState {
 // ---------------------------------------------------------------------------------------------
 
 /** Labels of per-pack extras in a bank (literal for the translation checker). */
-export const PACK_LABELS = [
+const PACK_LABELS = [
   msg('Pack 1'), msg('Pack 2'), msg('Pack 3'), msg('Pack 4'), msg('Pack 5'), msg('Pack 6'), msg('Pack 7'), msg('Pack 8'),
   msg('Pack 9'), msg('Pack 10'), msg('Pack 11'), msg('Pack 12'), msg('Pack 13'), msg('Pack 14'), msg('Pack 15'), msg('Pack 16'),
   msg('Pack 17'), msg('Pack 18'), msg('Pack 19'), msg('Pack 20'), msg('Pack 21'), msg('Pack 22'), msg('Pack 23'), msg('Pack 24'),
@@ -845,9 +845,9 @@ export const PACK_LABELS = [
 ];
 
 /** Operation mode of 0x400 byte 0 (spec 9.4). */
-export const MODES = [msg('Idle'), msg('Charging'), msg('Discharging')];
+const MODES = [msg('Idle'), msg('Charging'), msg('Discharging')];
 /** Fault level of 0x400 byte 1 (spec 9.4). */
-export const FAULT_LEVELS = [msg('None'), msg('Minor'), msg('Major')];
+const FAULT_LEVELS = [msg('None'), msg('Minor'), msg('Major')];
 
 /**
  * Numbers of the balancing cells (bit 0 = cell 1).

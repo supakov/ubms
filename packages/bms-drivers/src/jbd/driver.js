@@ -3,7 +3,7 @@ import { FrameChannel, sleep } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
-import { clamp, errorText, h2, isSerialLink, isTimeout, waitUntil } from '../common/util.js';
+import { clamp, codedError, errorText, h2, isSerialLink, isTimeout, logNames, paced } from '../common/util.js';
 import {
   APP_KEY_RESULT,
   FFAA,
@@ -358,19 +358,14 @@ export class JbdDriver extends ChannelDriver {
    */
   async #request(bytes, register, { timeout = this.timing.timeout, retries = this.timing.retries, expectData = false } = {}) {
     // The gap after the last exchange (serial, spec 2.2).
-    await waitUntil(this.lastIoAt + this.timing.gap);
-    const d = describe(bytes);
-    try {
-      return await this.channel.requestUnqueued(bytes, {
+    return paced(this, this.timing.gap, () =>
+      this.channel.requestUnqueued(bytes, {
         match: (f) => f[0] === 0xdd && !isRequestFrame(f) && f[1] === register && (expectData ? f[2] !== STATUS.OK || f[3] > 0 : f[3] === 0),
         timeout,
         retries,
-        name: d?.name,
-        decode: d?.decode,
-      });
-    } finally {
-      this.lastIoAt = Date.now();
-    }
+        ...logNames(describe(bytes)),
+      }),
+    );
   }
 
   /**
@@ -402,8 +397,7 @@ export class JbdDriver extends ChannelDriver {
    */
   async #ffaa(bytes, timeout) {
     const cmd = bytes[2];
-    const d = describe(bytes);
-    const f = await this.channel.requestUnqueued(bytes, { match: (fr) => isFfaaFrame(fr) && fr[2] === cmd && fr[3] === 1, timeout, retries: 0, name: d?.name, decode: d?.decode });
+    const f = await this.channel.requestUnqueued(bytes, { match: (fr) => isFfaaFrame(fr) && fr[2] === cmd && fr[3] === 1, timeout, retries: 0, ...logNames(describe(bytes)) });
     this.lastIoAt = Date.now();
     return f[4];
   }
@@ -419,9 +413,7 @@ export class JbdDriver extends ChannelDriver {
     const problem = basicProblem(data, { strict: false });
     if (problem) {
       this.logWarn(`JBD 0x03 answer ignored, implausible ${problem}`);
-      const err = new Error(IMPLAUSIBLE);
-      /** @type {any} */ (err).code = 'IMPLAUSIBLE';
-      throw err;
+      throw codedError(IMPLAUSIBLE, 'IMPLAUSIBLE');
     }
     // Bit 12 of 0x2D, once read, also selects the 0x03 units ([V11], spec 6.2, unverified).
     const b = parseBasic(data, { variant: this.variant, unit100: this.unit100 });
@@ -441,7 +433,7 @@ export class JbdDriver extends ChannelDriver {
     const bytes = encodeAppKey();
     const d = describe(bytes);
     try {
-      const f = await this.channel.requestUnqueued(bytes, { match: (fr) => isFfaaFrame(fr) && fr[2] === FFAA.APP_KEY, timeout, retries: 0, name: d?.name, decode: d?.decode });
+      const f = await this.channel.requestUnqueued(bytes, { match: (fr) => isFfaaFrame(fr) && fr[2] === FFAA.APP_KEY, timeout, retries: 0, ...logNames(d) });
       this.lastIoAt = Date.now();
       if (f[3] === bytes[3] && f.every((v, i) => v === bytes[i])) return 'echo';
       return f[3] === 1 ? f[4] : null;
@@ -727,9 +719,7 @@ export class JbdDriver extends ChannelDriver {
         return f[2];
       } catch (err) {
         if (!isTimeout(err)) throw err;
-        const e = new Error(NO_FACTORY);
-        /** @type {any} */ (e).code = 'NO_FACTORY';
-        throw e;
+        throw codedError(NO_FACTORY, 'NO_FACTORY');
       }
     };
     let status = await enter();

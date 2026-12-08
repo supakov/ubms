@@ -560,7 +560,7 @@ export const V2_SWITCHES = [
 ];
 
 /** Shown when the block has another layout than 60 / 27 / 8 parameters. */
-export const V2_LAYOUT_REASON = msg('The parameter block of this BMS has an unexpected layout, so every value is shown read only.');
+const V2_LAYOUT_REASON = msg('The parameter block of this BMS has an unexpected layout, so every value is shown read only.');
 
 /**
  * Settings schema of both V2 drivers.
@@ -640,7 +640,7 @@ export function decodeV2Settings(block, schema) {
 // ---------------------------------------------------------------------------------------------
 
 /** Read only reason of every V3 field when writes are not possible on this connection. */
-export const V3_ADDRESS_REASON = msg(
+const V3_ADDRESS_REASON = msg(
   'Address 0 on a wired bus is the Modbus broadcast address, so nothing is written there. Connect through the PC port (address 224) or set the address of the pack.',
 );
 

@@ -17,7 +17,7 @@ import {
 import { createDalyModbusSimulator, createDalySimulator, dalyModbusDefinition, dalyDefinition } from '../src/daly/index.js';
 import { drivers } from '../src/index.js';
 import { encodeException } from '../src/common/modbus.js';
-import { assertClose, fakeBleHandle, fakeSerialPort, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
+import { assertClose, fakeBleHandle, fakeSerialPort, linkSession, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
 
 /**
  * @typedef {{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, expected: Record<string, any> }} Vector
@@ -604,15 +604,8 @@ test('probe: the timeout per attempt follows the spec unless the session asks fo
 // ---------------------------------------------------------------------------------------------
 
 test('session: simulator end to end (connect, poll, info, settings, verified writes)', async () => {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(dalyBalancerDrivers), log, pollIntervalMs: 200 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5 });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'daly-balancer' });
+  const attach = (/** @type {any} */ device) => createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5 });
+  const { session, sim, snapshots, close } = await linkSession({ drivers: dalyBalancerDrivers, selection: 'daly-balancer', attach });
   try {
     assert.equal(session.definition?.id, 'daly-balancer');
     assert.equal(session.definition?.deviceType, 'balancer');
@@ -691,8 +684,7 @@ test('session: simulator end to end (connect, poll, info, settings, verified wri
     assert.equal(reads.includes(byId('bal-tx-read-password').hex), false, 'the password would end up in log exports');
     assert.equal(session.info?.extra?.password, undefined);
   } finally {
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
@@ -924,22 +916,13 @@ test('demo: the simulator connects like the app demo and shows balancing', async
   const demo = dalyBalancerDefinition.demo;
   assert.ok(demo);
   assert.match(demo.name, /\(demo\)$/);
-  const log = new ProtocolLog();
-  const { host, device } = createLinkPair({ log, deviceChunkSize: demo.chunkSize ?? 0 });
-  await device.open();
-  const sim = demo.create(device);
-  const session = new BmsSession({ registry: new DriverRegistry(combined), log, pollIntervalMs: 1000 });
-  /** @type {any[]} */
-  const snapshots = [];
-  session.on('snapshot', (s) => snapshots.push(s));
-  await session.connect({ kind: 'link', link: host, selection: 'daly-balancer' });
+  const { snapshots, close } = await linkSession({ drivers: combined, selection: 'daly-balancer', attach: demo.create, chunk: demo.chunkSize ?? 0, pollIntervalMs: 1000 });
   try {
     await waitFor(() => snapshots.length >= 1);
     assert.equal(snapshots[0].balancingActive, true);
     assert.ok(snapshots[0].cellStats.delta >= 0.02);
   } finally {
-    await session.disconnect();
-    sim.stop?.();
+    await close();
   }
 });
 

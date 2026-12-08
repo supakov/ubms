@@ -13,6 +13,6 @@ import { marstekDefinition } from './driver.js';
  */
 export const marstekDrivers = [marstekDefinition];
 
-export { MARSTEK_BLE_PROFILE, MARSTEK_VENDOR, MarstekDriver, buildMarstekSchema, commandFrame, marstekDefinition, marstekModel, marstekSnapshot, settingValue } from './driver.js';
+export { MARSTEK_VENDOR, buildMarstekSchema, commandFrame, marstekDefinition, marstekModel, marstekSnapshot } from './driver.js';
 export { createMarstekSimulator } from './simulator.js';
 export * as marstekProtocol from './protocol.js';

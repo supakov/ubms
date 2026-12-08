@@ -2,6 +2,7 @@ import { FrameAssembler } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
 import { encodeException as exception } from '../common/modbus.js';
 import { serve } from '../common/sim.js';
+import { tempToRaw } from '../common/util.js';
 import {
   ASCII_VER,
   CID1,
@@ -18,7 +19,6 @@ import {
   parseBleFrame,
   parseParamBlock,
   setBlockParam,
-  tempToRaw,
 } from './protocol-v2.js';
 import { FN, parseRequest, requestLength, withCrc } from './protocol-v3.js';
 

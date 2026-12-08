@@ -2,8 +2,8 @@ import { alarm, buildSchema, cellStats, field, fieldMap, msg } from '@ubms/bms-c
 import { FrameChannel, sleep } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { serialProfile } from '../common/links.js';
-import { compact, errorText } from '../common/util.js';
-import { JK_BLE_PROFILE, JK_VENDOR, JkBleDriver, deviceInfoModel, jk04Snapshot, logNames, paced, writeAnswer } from './driver.js';
+import { addressOption, codedError, compact, errorText, logNames, paced } from '../common/util.js';
+import { JK_BLE_PROFILE, JK_VENDOR, JkBleDriver, deviceInfoModel, jk04Snapshot, writeAnswer } from './driver.js';
 import { VARIANT, looksLikeJk04CellInfo, looksLikeJk04Settings, parseDeviceInfo, parseJk04Settings, softwareMajor } from './protocol.js';
 import { JK04_START_VOLTAGE_READ_ONLY, decodeJkSettings, jk04Field, jk04VoltageReference } from './settings.js';
 import {
@@ -196,7 +196,7 @@ export function balancerRs485Snapshot(st) {
  * @param {Record<string, any>} st parsed status
  * @returns {DeviceInfo}
  */
-export function balancerRs485Info(st) {
+function balancerRs485Info(st) {
   return { vendor: JK_VENDOR, protocol: BAL_VARIANT.RS485, extra: { address: { label: msg('Device address'), value: st.address } } };
 }
 
@@ -257,7 +257,7 @@ export function buildJkBalancerRs485Schema() {
 /** [BM] waits 0.1 s before the first request, like `jk-ble`. */
 const BLE_SETTLE_MS = 100;
 
-export class JkBalancerBleDriver extends JkBleDriver {
+class JkBalancerBleDriver extends JkBleDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -355,16 +355,15 @@ const RS485_TIMEOUT_MS = 1000;
 /** Pause between commands (not documented; one byte time at 9600 baud is about 1 ms). */
 const RS485_GAP_MS = 50;
 
-export class JkBalancerRs485Driver extends ChannelDriver {
+class JkBalancerRs485Driver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
    */
   constructor(definition, ctx) {
     super(definition, ctx);
-    const a = Number(ctx.options?.address ?? BAL_DEFAULT_ADDRESS);
     /** Balancer address 1..15 (spec 2.2); other values fall back to 1. */
-    this.address = Number.isInteger(a) && a >= 1 && a <= BAL_MAX_ADDRESS ? a : BAL_DEFAULT_ADDRESS;
+    this.address = addressOption(ctx.options, 1, BAL_MAX_ADDRESS) ?? BAL_DEFAULT_ADDRESS;
     this.channel = new FrameChannel(ctx.link, { createAssembler: createBalancerAssembler, describe: describeBalancer, log: ctx.log }).start();
     this.schema = buildJkBalancerRs485Schema();
     this.fields = fieldMap(this.schema);
@@ -403,9 +402,7 @@ export class JkBalancerRs485Driver extends ChannelDriver {
     if (problem) {
       // The detail goes to the protocol log; the error text reaches the user and is translated.
       this.log?.warn(`JK balancer status ignored, implausible ${problem}`);
-      const err = new Error(IMPLAUSIBLE);
-      /** @type {any} */ (err).code = 'IMPLAUSIBLE';
-      throw err;
+      throw codedError(IMPLAUSIBLE, 'IMPLAUSIBLE');
     }
     this.status = st;
     return st;

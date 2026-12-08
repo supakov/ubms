@@ -24,7 +24,7 @@ import { createSeplosV2Simulator, seplosDrivers, seplosV2Definition } from '../s
 import { createJbdSimulator } from '../src/jbd/index.js';
 import { drivers } from '../src/index.js';
 import * as SeplosV2 from '../src/seplos/protocol-v2.js';
-import { fakeBleHandle, fakeSerialPort, loadVectors, near, vectorLookup } from './helpers.js';
+import { fakeBleHandle, fakeSerialPort, linkSession, loadVectors, near, vectorLookup } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, description: string, source: string, expected: Record<string, any>, expectedComputed?: boolean }>} */
 const vectors = loadVectors('deye');
@@ -1036,21 +1036,16 @@ test('detection: the CAN probe rejects other buses and other adapters', async ()
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Connected session on a direct link to a simulator, with its first snapshot.
  * @param {string} selection
  * @param {(device: any) => any} attach
- * @param {{ kind?: string, name?: string, deviceChunkSize?: number, list?: any[] }} [opts]
+ * @param {{ kind?: string, name?: string, latencyMs?: number, deviceChunkSize?: number }} [opts]
  */
-async function connect(selection, attach, { kind = 'memory', name = 'link', deviceChunkSize = 0, list = deyeDrivers } = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(list), log, pollIntervalMs: 1000, probeTimeoutMs: 1500 });
-  const { host, device } = createLinkPair({ log, kind, name, deviceChunkSize });
-  await device.open();
-  const sim = attach(device);
-  const first = new Promise((resolve) => session.once('snapshot', resolve));
-  await session.connect({ kind: 'link', link: host, selection });
-  /** @type {any} */
-  const snap = await first;
-  return { session, sim, snap, log, device };
+async function connect(selection, attach, { kind, name = 'link', latencyMs, deviceChunkSize = 0 } = {}) {
+  const c = await linkSession({ drivers: deyeDrivers, pollIntervalMs: 1000, probeTimeoutMs: 1500, kind, linkName: name, latencyMs, chunk: deviceChunkSize, attach });
+  const first = new Promise((resolve) => c.session.once('snapshot', resolve));
+  await c.session.connect({ kind: 'link', link: c.host, selection });
+  return { ...c, snap: /** @type {any} */ (await first) };
 }
 
 test('session: RS485 pack end to end, alarms, info, read only', async () => {
@@ -1252,23 +1247,14 @@ test('CAN simulator: a lone battery delivers nothing in listen only mode, anothe
 
 test('demo entries connect like the app demo', async () => {
   for (const def of deyeDrivers) {
-    const log = new ProtocolLog();
-    const session = new BmsSession({ registry: new DriverRegistry(deyeDrivers), log, pollIntervalMs: 1000, probeTimeoutMs: 1500 });
-    const { host, device } = createLinkPair({ log, name: def.demo?.name, kind: 'demo', latencyMs: 2, deviceChunkSize: def.demo?.chunkSize ?? 0 });
-    await device.open();
-    const sim = /** @type {any} */ (def.demo).create(device);
-    const first = new Promise((resolve) => session.once('snapshot', resolve));
-    await session.connect({ kind: 'link', link: host, selection: def.id });
+    const demo = /** @type {any} */ (def.demo);
+    const { snap: s, close } = await connect(def.id, demo.create, { kind: 'demo', name: demo.name, latencyMs: 2, deviceChunkSize: demo.chunkSize ?? 0 });
     try {
-      /** @type {any} */
-      const s = await first;
       assert.ok(Number.isFinite(s.voltage), def.id);
       assert.ok(Number.isFinite(s.soc), def.id);
       if (def.id !== 'deye-can') assert.equal(s.cells.length, 16, def.id);
     } finally {
-      await session.disconnect();
-      sim.stop();
-      await device.close();
+      await close();
     }
   }
 });

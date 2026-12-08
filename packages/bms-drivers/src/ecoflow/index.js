@@ -13,6 +13,6 @@ import { ecoflowDefinition } from './driver.js';
  */
 export const ecoflowDrivers = [ecoflowDefinition];
 
-export { ECOFLOW_BLE_PROFILES, ECOFLOW_VENDOR, EcoflowDriver, SERIAL_FIELD, USER_ID_FIELD, buildEcoflowSchema, commandPackets, ecoflowDefinition } from './driver.js';
+export { ECOFLOW_BLE_PROFILES, SERIAL_FIELD, USER_ID_FIELD, buildEcoflowSchema, commandPackets, ecoflowDefinition } from './driver.js';
 export { DEMO_SERIAL, DEMO_USER_ID, createEcoflowSimulator, demoKeyTable } from './simulator.js';
 export * as ecoflowProtocol from './protocol.js';

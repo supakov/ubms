@@ -2,7 +2,7 @@ import { deriveSnapshot, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { gattProfile } from '../common/links.js';
-import { isTimeout, waitUntil } from '../common/util.js';
+import { isTimeout, logNames, waitUntil } from '../common/util.js';
 import {
   ChecksumPolicy,
   DEVICE,
@@ -612,7 +612,7 @@ class AtorchDriver extends ChannelDriver {
     return this.channel.exclusive(async () => {
       await waitUntil(this.lastCommandAt + COMMAND_SPACING_MS);
       try {
-        const frame = await this.channel.requestUnqueued(bytes, { match: isReplyFrame, timeout: REPLY_TIMEOUT_MS, retries: 0, name: d?.name, decode: d?.decode });
+        const frame = await this.channel.requestUnqueued(bytes, { match: isReplyFrame, timeout: REPLY_TIMEOUT_MS, retries: 0, ...logNames(d) });
         return parseReply(frame);
       } catch (err) {
         if (!isTimeout(err)) throw err;
@@ -643,8 +643,7 @@ class AtorchDriver extends ChannelDriver {
           match: kind === 'set' ? isPx100Ack : isPx100Reply,
           timeout: PX100_TIMEOUT_MS,
           retries: 0,
-          name: d?.name,
-          decode: d?.decode,
+          ...logNames(d),
         });
       } catch (err) {
         if (!isTimeout(err)) throw err;
@@ -698,7 +697,6 @@ class AtorchDriver extends ChannelDriver {
   dispose() {
     for (const w of [...this.reportWaiters]) w.cancel();
     this.onDetect?.(null);
-    this.offFrame?.();
     super.dispose();
   }
 }

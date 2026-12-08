@@ -17,7 +17,7 @@ import {
   NAME_PATTERN,
   reportSnapshot,
 } from '../src/atorch/index.js';
-import { loadVectors, vectorLookup, waitFor } from './helpers.js';
+import { linkSession, loadVectors, vectorLookup, waitFor } from './helpers.js';
 
 const vectors = loadVectors('atorch');
 const vector = vectorLookup(vectors);
@@ -541,22 +541,12 @@ test('simulator: reports, replies and PX100 answers round trip', async () => {
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Session (not connected yet) on a direct link to a simulator.
  * @param {string} name advertised name of the link
  * @param {Parameters<typeof createAtorchSimulator>[1]} simOpts
  */
-async function startSession(name, simOpts) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(atorchDrivers), log, probeTimeoutMs: 1000 });
-  const { host, device } = createLinkPair({ log, name, deviceChunkSize: 20 });
-  await device.open();
-  const sim = createAtorchSimulator(device, { intervalMs: 100, ...simOpts });
-  const close = async () => {
-    await session.disconnect();
-    sim.stop();
-    await device.close();
-  };
-  return { log, session, host, device, sim, close };
-}
+const startSession = (name, simOpts) =>
+  linkSession({ drivers: atorchDrivers, pollIntervalMs: 1000, probeTimeoutMs: 1000, linkName: name, attach: (device) => createAtorchSimulator(device, { intervalMs: 100, ...simOpts }) });
 
 test('session: DL24 load end to end (passive detection, snapshots, settings, PX100, reset)', async () => {
   const s = await startSession('DL24-BLE', { load: true, loadCurrent: 1.5, cutoffVoltage: 10.5 });

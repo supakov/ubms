@@ -703,11 +703,6 @@ export class BluettiDriver extends ChannelDriver {
       throw new Error(NOT_APPLIED);
     });
   }
-
-  dispose() {
-    this.offFrame?.();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------

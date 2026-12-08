@@ -8,9 +8,9 @@ import { FrameAssembler } from '@ubms/transport';
  * send a "transition" frame with a two byte big-endian length (`73 LEN_HI LEN_LO 23 CMD ...`).
  */
 
-export const MAGIC = 0x73;
-export const MARKER = 0x23;
-export const MAX_FRAME = 4096;
+const MAGIC = 0x73;
+const MARKER = 0x23;
+const MAX_FRAME = 4096;
 
 /**
  * Command ids (spec 4, 8). Only these are ever sent: 0x06 is a factory reset in one source and an

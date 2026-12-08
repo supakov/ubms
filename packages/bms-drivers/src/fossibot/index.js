@@ -11,6 +11,6 @@ import { fossibotDefinition } from './driver.js';
  */
 export const fossibotDrivers = [fossibotDefinition];
 
-export { FOSSIBOT_VENDOR, FossibotDriver, buildFossibotSchema, fieldValue, fossibotDefinition, fossibotSnapshot, statusProblem, writeRaw } from './driver.js';
+export { FOSSIBOT_VENDOR, buildFossibotSchema, fieldValue, fossibotDefinition, fossibotSnapshot, statusProblem, writeRaw } from './driver.js';
 export { createFossibotSimulator } from './simulator.js';
 export * as fossibotProtocol from './protocol.js';

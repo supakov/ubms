@@ -24,7 +24,7 @@ import {
 import { createDalySimulator, createDalyModbusSimulator, dalyDrivers } from '../src/daly/index.js';
 import { createJbdSimulator, jbdDrivers } from '../src/jbd/index.js';
 import { drivers } from '../src/index.js';
-import { fakeBleHandle, fakeSerialPort, loadVectors, near, vectorLookup, waitFor } from './helpers.js';
+import { fakeBleHandle, fakeSerialPort, linkSession, loadVectors, near, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, description: string, expected: Record<string, any>, expectedComputed?: boolean }>} */
 const vectors = loadVectors('seplos');
@@ -1181,21 +1181,16 @@ test('detection: a V2 ASCII pack with a cell out of range is still detected, wit
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Connected session on a direct link to a simulator, with its first snapshot.
  * @param {string} selection
  * @param {(device: any) => any} attach
- * @param {{ kind?: string, options?: Record<string, any>, drivers?: any[] }} [opts]
+ * @param {{ kind?: string, options?: Record<string, any>, name?: string, latencyMs?: number, chunk?: number }} [opts]
  */
-async function connect(selection, attach, { kind = 'memory', options, drivers: list = seplosDrivers } = {}) {
-  const log = new ProtocolLog();
-  const session = new BmsSession({ registry: new DriverRegistry(list), log, pollIntervalMs: 1000, probeTimeoutMs: 1500 });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20, kind });
-  await device.open();
-  const sim = attach(device);
-  const first = new Promise((resolve) => session.once('snapshot', resolve));
-  await session.connect({ kind: 'link', link: host, selection, options });
-  /** @type {any} */
-  const snap = await first;
-  return { session, sim, snap, log };
+async function connect(selection, attach, { kind, options, name, latencyMs, chunk = 20 } = {}) {
+  const c = await linkSession({ drivers: seplosDrivers, pollIntervalMs: 1000, probeTimeoutMs: 1500, kind, linkName: name, latencyMs, chunk, attach });
+  const first = new Promise((resolve) => c.session.once('snapshot', resolve));
+  await c.session.connect({ kind: 'link', link: c.host, selection, options });
+  return { ...c, snap: /** @type {any} */ (await first) };
 }
 
 test('session: V3 over Bluetooth, snapshot, settings, two register write, switch, actions', async () => {
@@ -1596,23 +1591,14 @@ test('registry: this family together with the existing drivers', async () => {
 
 test('demo entries connect like the app demo', async () => {
   for (const def of seplosDrivers) {
-    const log = new ProtocolLog();
-    const session = new BmsSession({ registry: new DriverRegistry(seplosDrivers), log, pollIntervalMs: 1000, probeTimeoutMs: 1500 });
-    const { host, device } = createLinkPair({ log, name: def.demo?.name, kind: 'demo', latencyMs: 2, deviceChunkSize: def.demo?.chunkSize ?? 0 });
-    await device.open();
-    const sim = /** @type {any} */ (def.demo).create(device);
-    const first = new Promise((resolve) => session.once('snapshot', resolve));
-    await session.connect({ kind: 'link', link: host, selection: def.id });
+    const demo = /** @type {any} */ (def.demo);
+    const { session, snap: s, close } = await connect(def.id, demo.create, { kind: 'demo', name: demo.name, latencyMs: 2, chunk: demo.chunkSize ?? 0 });
     try {
-      /** @type {any} */
-      const s = await first;
       assert.equal(s.cells.length, 16, def.id);
       const settings = await session.loadSettings();
       assert.equal(settings.error, null, def.id);
     } finally {
-      await session.disconnect();
-      sim.stop();
-      await device.close();
+      await close();
     }
   }
 });

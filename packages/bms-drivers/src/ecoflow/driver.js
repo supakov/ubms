@@ -33,7 +33,7 @@ import { createEcoflowSimulator, DEMO_SERIAL, DEMO_USER_ID, demoKeyTable } from 
  * @typedef {import('./models.js').ModelInfo} ModelInfo
  */
 
-export const ECOFLOW_VENDOR = 'EcoFlow';
+const ECOFLOW_VENDOR = 'EcoFlow';
 
 /** Setting ids of the login values (local fields, kept by the app per device). */
 export const USER_ID_FIELD = 'ecoflow.user_id';
@@ -160,7 +160,7 @@ function statusValue(kind, v) {
   return undefined;
 }
 
-export class EcoflowDriver extends ChannelDriver {
+class EcoflowDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -532,11 +532,6 @@ export class EcoflowDriver extends ChannelDriver {
 
   async stop() {
     this.packetWaiters.clear();
-  }
-
-  dispose() {
-    this.offFrame?.();
-    super.dispose();
   }
 }
 

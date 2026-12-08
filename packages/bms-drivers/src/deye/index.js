@@ -38,18 +38,8 @@ export {
   deyeRs485Definition,
   deyeBleDefinition,
   deyeCanDefinition,
-  DeyeAa55Driver,
-  DeyeRs485Driver,
-  DeyeBleDriver,
-  DeyeCanDriver,
-  DEYE_VENDOR,
-  VARIANT,
-  BLE_NAME_PATTERN,
-  LISTEN_MS,
-  LISTEN_ONLY_MS,
   aa55Info,
   aa55Snapshot,
   serialFromName,
 } from './driver.js';
-export { DeyeCanState, ShiftedIdLayout, canInfo, canSnapshot, decodeCanFrame, faultAlarms, FAULT_TABLES } from './can.js';
 export { DEMO_BLE_NAME, createDeyeBleSimulator, createDeyeCanSimulator, createDeyeRs485Simulator } from './simulator.js';

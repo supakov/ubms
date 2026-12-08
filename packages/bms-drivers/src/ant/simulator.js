@@ -1,6 +1,6 @@
 import { u16le, setU16le, setU32le } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
-import { serve } from '../common/sim.js';
+import { send, serve } from '../common/sim.js';
 import {
   ABSENT_TEMPERATURE,
   ADDR,
@@ -260,14 +260,6 @@ function oldStatusFields(battery, power, balanceState = 0) {
     cellVoltageAverage: s.cellVoltageAverage,
     balancingCellMask: s.balancingCellMask,
   };
-}
-
-/**
- * @param {Link} device
- * @param {Uint8Array} bytes
- */
-function send(device, bytes) {
-  device.write(bytes).catch(() => {});
 }
 
 /**

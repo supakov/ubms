@@ -188,7 +188,7 @@ export function fossibotSnapshot(r) {
   return snap;
 }
 
-export class FossibotDriver extends ChannelDriver {
+class FossibotDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx

@@ -138,8 +138,8 @@ export const BATTERY_TYPES = Object.freeze({
 });
 
 /** Highest counted cell and temperature slots (spec 6.1). */
-export const MAX_CELLS = 32;
-export const MAX_TEMPS = 8;
+const MAX_CELLS = 32;
+const MAX_TEMPS = 8;
 
 // ---------------------------------------------------------------------------------------------
 // Encoders (spec 3; CRC-16/MODBUS low byte first, spec 3.4)
@@ -292,7 +292,7 @@ export const registersOf = (frame) => modbusRegisters(frame, { clamp: true });
  * @param {number} first index of the first register
  * @param {number} count registers
  */
-export function registerText(regs, first, count) {
+function registerText(regs, first, count) {
   let s = '';
   for (let i = first; i < first + count && i < regs.length; i++) {
     for (const b of [regs[i] >> 8, regs[i] & 0xff]) {
@@ -522,7 +522,7 @@ export function parseVersion(frame) {
  * Parameter password reply (3 registers from 0x00C9, six ASCII digits, spec 6.4).
  * @param {Uint8Array} frame
  */
-export function parsePassword(frame) {
+function parsePassword(frame) {
   return { ...parseResponse(frame), password: registerText(registersOf(frame), 0, 3) };
 }
 
@@ -554,7 +554,7 @@ export function parseSwitchBlock(frame) {
  * pack, spec 12 item 19) leave the state unknown.
  * @param {number} raw
  */
-export function switchValue(raw) {
+function switchValue(raw) {
   return { balancerSwitchRaw: raw, balancerSwitch: raw === 1 ? true : raw === 0 ? false : undefined };
 }
 
@@ -596,7 +596,7 @@ export function decodeReply(frame, start) {
  * sets is undocumented (every captured value is 0).
  * @type {FaultBit[]}
  */
-export const FAULT_BITS = [
+const FAULT_BITS = [
   { byte: 0, bit: 0, id: 'cell_overvoltage', severity: 'warning' },
   { byte: 0, bit: 1, id: 'cell_overvoltage' },
   { byte: 0, bit: 2, id: 'cell_undervoltage', severity: 'warning' },

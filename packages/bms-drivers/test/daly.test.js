@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, createLinkPair, fromHex, hex, concat, u16be } from '@ubms/transport';
+import { createLinkPair, fromHex, hex, concat, u16be } from '@ubms/transport';
 import { BmsSession, DriverRegistry, SETTING_GROUPS, fieldMap, validateAll } from '@ubms/bms-core';
 import { asciiField } from '../src/common/util.js';
 import {
@@ -46,7 +46,7 @@ import {
 import { D2_SETTING_BLOCKS, buildClassicSchema, buildD2Schema, buildP81Schema, decodeClassicSettings, decodeRegisterSettings, setGroupValue } from '../src/daly/settings.js';
 import { dalyDrivers, createDalySimulator, createDalyModbusSimulator, CurrentSign, d2Snapshot } from '../src/daly/index.js';
 import { drivers } from '../src/index.js';
-import { loadVectors, vectorLookup, waitFor } from './helpers.js';
+import { linkSession, loadVectors, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, expected?: Record<string, any> }>} */
 const vectors = loadVectors('daly');
@@ -495,17 +495,11 @@ test('registry: definitions, chooser filters and demo entries', () => {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * @param {Object} [opts]
- * @param {string} [opts.kind]
- * @param {number} [opts.probeTimeoutMs]
+ * Session on a direct link to a simulator, connected when a selection is given.
+ * @param {(device: any) => any} attach
+ * @param {{ kind?: string, probeTimeoutMs?: number, selection?: string }} [opts]
  */
-function setup({ kind = 'memory', probeTimeoutMs = 1000 } = {}) {
-  const log = new ProtocolLog();
-  const registry = new DriverRegistry(dalyDrivers);
-  const session = new BmsSession({ registry, log, pollIntervalMs: 1000, probeTimeoutMs });
-  const { host, device } = createLinkPair({ log, deviceChunkSize: 20, kind });
-  return { log, session, host, device };
-}
+const setup = (attach, { kind, probeTimeoutMs = 1000, selection } = {}) => linkSession({ drivers: dalyDrivers, pollIntervalMs: 1000, probeTimeoutMs, kind, attach, selection });
 
 /** @param {BmsSession} session */
 const nextSnapshot = (session) => new Promise((resolve) => session.once('snapshot', resolve));
@@ -548,9 +542,7 @@ test('classic simulator round trip at protocol level', async () => {
 });
 
 test('session: classic driver with the simulator (snapshot, settings, write, switch)', async () => {
-  const { session, host, device } = setup();
-  await device.open();
-  const sim = createDalySimulator(device, { tickMs: 0 });
+  const { session, host, sim, close } = await setup((d) => createDalySimulator(d, { tickMs: 0 }));
   sim.battery.current = 12.3; // charging
   const first = nextSnapshot(session);
   await session.connect({ kind: 'link', link: host, selection: 'daly' });
@@ -616,45 +608,32 @@ test('session: classic driver with the simulator (snapshot, settings, write, swi
   await session.runAction('daly.reset');
   assert.equal(sim.state.resets, 1);
   assert.ok(session.info?.softwareVersion === '20230815-1.12T');
-  await session.disconnect();
-  sim.stop();
+  await close();
 });
 
 test('session: classic driver on a serial link, sleeping module and 0x40-only module', async () => {
   // Serial: host 0x40, only the needed frames, first request lost (asleep).
   {
-    const { session, host, device } = setup({ kind: 'serial', probeTimeoutMs: 2000 });
-    await device.open();
-    const sim = createDalySimulator(device, { tickMs: 0, dropFirst: 1 });
-    const first = nextSnapshot(session);
-    await session.connect({ kind: 'link', link: host, selection: 'daly' });
+    const { sim, snapshots, close } = await setup((d) => createDalySimulator(d, { tickMs: 0, dropFirst: 1 }), { kind: 'serial', probeTimeoutMs: 2000, selection: 'daly' });
     /** @type {any} */
-    const s = await first;
+    const s = await waitFor(() => snapshots[0]);
     assert.equal(s.cells.length, 16);
     assert.equal(sim.received[0][1], 0x40);
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
   // A Bluetooth module that answers only the PC address (batmon-ha issue #416).
   {
-    const { session, host, device } = setup();
-    await device.open();
-    const sim = createDalySimulator(device, { tickMs: 0, hosts: [HOST.PC] });
-    const first = nextSnapshot(session);
-    await session.connect({ kind: 'link', link: host, selection: 'daly' });
+    const { sim, snapshots, close } = await setup((d) => createDalySimulator(d, { tickMs: 0, hosts: [HOST.PC] }), { selection: 'daly' });
     /** @type {any} */
-    const s = await first;
+    const s = await waitFor(() => snapshots[0]);
     assert.equal(s.cells.length, 16);
     assert.equal(sim.received.at(-1)?.[1], HOST.PC);
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
 test('session: Modbus D2 driver with the simulator', async () => {
-  const { session, host, device } = setup();
-  await device.open();
-  const sim = createDalyModbusSimulator(device, { tickMs: 0 });
+  const { session, host, sim, close } = await setup((d) => createDalyModbusSimulator(d, { tickMs: 0 }));
   sim.battery.current = -8.4; // discharging
   const first = nextSnapshot(session);
   await session.connect({ kind: 'link', link: host, selection: 'daly-modbus' });
@@ -701,8 +680,7 @@ test('session: Modbus D2 driver with the simulator', async () => {
   await session.runAction('daly.current_zero');
   assert.equal(sim.state.currentZeroed, 1);
   assert.equal(session.info?.softwareVersion, 'T00K_240315_12');
-  await session.disconnect();
-  sim.stop();
+  await close();
 });
 
 test('session: the chosen current direction survives a reconnect', async () => {
@@ -710,9 +688,7 @@ test('session: the chosen current direction survives a reconnect', async () => {
     ['daly', createDalySimulator, 12.3],
     ['daly-modbus', createDalyModbusSimulator, -8.4],
   ])) {
-    const { session, host, device } = setup();
-    await device.open();
-    const sim = createSim(device, { tickMs: 0 });
+    const { session, host, sim, close } = await setup((d) => createSim(d, { tickMs: 0 }));
     sim.battery.current = current;
     await session.connect({ kind: 'link', link: host, selection });
     const auto = /** @type {Record<string, any>} */ ((await session.loadSettings()).values)['daly.invert_current'];
@@ -729,16 +705,12 @@ test('session: the chosen current direction survives a reconnect', async () => {
     assert.equal(/** @type {any} */ (await after).current, -current, `${selection}: the user direction applies`);
     const values = /** @type {Record<string, any>} */ ((await session.loadSettings()).values);
     assert.equal(values['daly.invert_current'], !auto, selection);
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
 test('session: Modbus D2 active balancer exposes its switch', async () => {
-  const { session, host, device } = setup();
-  await device.open();
-  const sim = createDalyModbusSimulator(device, { tickMs: 0, balancer: true });
-  await session.connect({ kind: 'link', link: host, selection: 'daly-modbus' });
+  const { session, sim, close } = await setup((d) => createDalyModbusSimulator(d, { tickMs: 0, balancer: true }), { selection: 'daly-modbus' });
   const settings = await session.loadSettings();
   assert.equal(settings.values?.['switch.balance'], true);
   const results = await session.writeSettings([{ id: 'switch.balance', value: false }]);
@@ -747,14 +719,11 @@ test('session: Modbus D2 active balancer exposes its switch', async () => {
     [[true, true]],
   );
   assert.equal(sim.registers[0xcf], 0);
-  await session.disconnect();
-  sim.stop();
+  await close();
 });
 
 test('session: Modbus 0x81 map (probe falls back from D2)', async () => {
-  const { session, host, device } = setup({ probeTimeoutMs: 800 });
-  await device.open();
-  const sim = createDalyModbusSimulator(device, { tickMs: 0, flavour: 'p81' });
+  const { session, host, sim, close } = await setup((d) => createDalyModbusSimulator(d, { tickMs: 0, flavour: 'p81' }), { probeTimeoutMs: 800 });
   sim.battery.current = 20;
   const first = nextSnapshot(session);
   await session.connect({ kind: 'link', link: host, selection: 'daly-modbus' });
@@ -793,8 +762,7 @@ test('session: Modbus 0x81 map (probe falls back from D2)', async () => {
   assert.equal(sim.registers[0x115], 360);
   assert.equal(sim.battery.switches.charge, false);
   assert.equal(session.info?.model, 'DL_HKMS_3.2.E');
-  await session.disconnect();
-  sim.stop();
+  await close();
 });
 
 test('D2 snapshot from captured frames', () => {
@@ -854,20 +822,20 @@ test('D2 snapshot: balancer state 2 (active balancing) counts as balancing', () 
 });
 
 test('session: lost D2 MOSFET block replies pause the read instead of dropping it for the connection', async () => {
-  const { session, host, device } = setup();
-  session.pollIntervalMs = 200;
-  await device.open();
   let drop = 0;
-  const write = device.write.bind(device);
-  // Replies to the 9 register read of 0x003E (byte count 18); no other block has that size.
-  device.write = (/** @type {Uint8Array} */ bytes, /** @type {any} */ meta) => {
-    if (drop > 0 && bytes[0] === 0xd2 && bytes[1] === 0x03 && bytes[2] === 18) {
-      drop--;
-      return Promise.resolve();
-    }
-    return write(bytes, meta);
-  };
-  const sim = createDalyModbusSimulator(device, { tickMs: 0 });
+  const { session, host, sim, close } = await setup((device) => {
+    const write = device.write.bind(device);
+    // Replies to the 9 register read of 0x003E (byte count 18); no other block has that size.
+    device.write = (/** @type {Uint8Array} */ bytes, /** @type {any} */ meta) => {
+      if (drop > 0 && bytes[0] === 0xd2 && bytes[1] === 0x03 && bytes[2] === 18) {
+        drop--;
+        return Promise.resolve();
+      }
+      return write(bytes, meta);
+    };
+    return createDalyModbusSimulator(device, { tickMs: 0 });
+  });
+  session.pollIntervalMs = 200;
   const mosReads = () => sim.received.filter((f) => f[1] === 0x03 && u16be(f, 2) === 0x003e).length;
   const mosTemp = () => session.snapshot?.temperatures?.find((t) => t.id === 'mos')?.value;
   try {
@@ -885,18 +853,15 @@ test('session: lost D2 MOSFET block replies pause the read instead of dropping i
     await waitFor(() => mosTemp() !== undefined, 15000);
     assert.equal(mosReads(), n + 1, 'read again after the pause');
   } finally {
-    await session.disconnect();
-    sim.stop();
+    await close();
   }
 });
 
 test('session: settings of a silent Daly BMS give up early with the asleep message', async () => {
   // Classic: the first two groups and one SOC read, not all 14 groups.
   {
-    const { session, host, device } = setup();
+    const { session, host, sim, close } = await setup((d) => createDalySimulator(d, { tickMs: 0 }));
     session.pollIntervalMs = 100000;
-    await device.open();
-    const sim = createDalySimulator(device, { tickMs: 0 });
     try {
       await session.connect({ kind: 'link', link: host, selection: 'daly' });
       await quiet(sim.received); // the device info read after connecting is done
@@ -907,16 +872,13 @@ test('session: settings of a silent Daly BMS give up early with the asleep messa
       const cmds = sim.received.slice(n).map((f) => f[2]);
       assert.deepEqual([...new Set(cmds)], [CMD.RATED, CMD.BOARDS, CMD.SOC]);
     } finally {
-      await session.disconnect();
-      sim.stop();
+      await close();
     }
   }
   // D2: the first block and one status read.
   {
-    const { session, host, device } = setup();
+    const { session, host, sim, close } = await setup((d) => createDalyModbusSimulator(d, { tickMs: 0 }));
     session.pollIntervalMs = 100000;
-    await device.open();
-    const sim = createDalyModbusSimulator(device, { tickMs: 0 });
     try {
       await session.connect({ kind: 'link', link: host, selection: 'daly-modbus' });
       await quiet(sim.received); // the device info read after connecting is done
@@ -926,8 +888,7 @@ test('session: settings of a silent Daly BMS give up early with the asleep messa
       assert.match(String(settings.error), /asleep or out of range/);
       assert.deepEqual([...new Set(sim.received.slice(n).map((f) => u16be(f, 2)))], [0x0080, 0x0000]);
     } finally {
-      await session.disconnect();
-      sim.stop();
+      await close();
     }
   }
 });

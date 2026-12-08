@@ -13,10 +13,10 @@ import { sleep } from '@ubms/transport';
  * Convert a bit mask into alarm states using a table of bit definitions.
  * @param {number} mask
  * @param {AlarmBit[]} table
- * @param {string} [sourcePrefix] for example 'alarms' produces source 'alarms bit 3'
+ * @param {string} sourcePrefix for example 'alarms' produces source 'alarms bit 3'
  * @returns {import('@ubms/bms-core/model').AlarmState[]}
  */
-export function alarmsFromBits(mask, table, sourcePrefix = 'bit') {
+export function alarmsFromBits(mask, table, sourcePrefix) {
   const out = [];
   for (const def of table) {
     if (((mask >>> def.bit) & 1) === 1) {
@@ -40,9 +40,9 @@ export function setBits(mask, width = 32) {
 /**
  * Round a number to a given count of decimals.
  * @param {number} v
- * @param {number} [d]
+ * @param {number} d
  */
-export const r = (v, d = 3) => {
+export const r = (v, d) => {
   const f = 10 ** d;
   return Math.round(v * f) / f;
 };
@@ -119,6 +119,18 @@ export const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
 export const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /**
+ * Offset of degrees C in the 0.1 K temperature encoding of JBD (docs/protocols/jbd.md 0, 7.6,
+ * 9.7) and Seplos ([V2PDF] table 9, [BLEPDF] table 5 of docs/protocols/seplos.md).
+ */
+const KELVIN_OFFSET = 2731;
+
+/** 0.1 K (a whole number) to degrees C. @param {number} raw */
+export const tempFromRaw = (raw) => Math.round(raw - KELVIN_OFFSET) / 10;
+
+/** Degrees C to 0.1 K. @param {number} c */
+export const tempToRaw = (c) => Math.round(c * 10) + KELVIN_OFFSET;
+
+/**
  * Drop undefined properties (in place).
  * @template {Record<string, any>} T
  * @param {T} o
@@ -170,8 +182,29 @@ export function mostSevere(alarms) {
 /** Whether the link is a serial port (Web Serial or the desktop app). @param {import('@ubms/transport').Link} link */
 export const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
 
+/**
+ * Bus address from the connection options (an integer in min..max), or undefined when none or
+ * another value was given.
+ * @param {Record<string, any> | undefined} options
+ * @param {number} min
+ * @param {number} max
+ */
+export function addressOption(options, min, max) {
+  const a = Number(options?.address);
+  return Number.isInteger(a) && a >= min && a <= max ? a : undefined;
+}
+
 /** @param {unknown} err */
 export const errorText = (err) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * Error with a `code` that callers test, for example 'IMPLAUSIBLE', and further properties.
+ * @param {string} text
+ * @param {string} code
+ * @param {Record<string, any>} [more]
+ * @returns {Error & Record<string, any>}
+ */
+export const codedError = (text, code, more) => Object.assign(new Error(text), { code, ...more });
 
 /** Whether a request failed because the device did not answer in time. @param {unknown} err */
 export const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
@@ -204,6 +237,30 @@ export const waitUntil = (at) => {
   const ms = at - Date.now();
   return ms > 0 ? sleep(ms) : Promise.resolve();
 };
+
+/**
+ * Channel options that name an outgoing frame in the protocol log.
+ * @param {{ name: string, decode?: () => any } | null | undefined} d description of the frame
+ */
+export const logNames = (d) => ({ name: d?.name, decode: d?.decode });
+
+/**
+ * Request of a serial driver: it starts at least `gapMs` after the end of the previous request
+ * of the driver, whose end `lastIoAt` notes. Only call inside `channel.exclusive`.
+ * @template T
+ * @param {{ lastIoAt: number }} driver
+ * @param {number} gapMs
+ * @param {() => Promise<T>} request
+ * @returns {Promise<T>}
+ */
+export async function paced(driver, gapMs, request) {
+  await waitUntil(driver.lastIoAt + gapMs);
+  try {
+    return await request();
+  } finally {
+    driver.lastIoAt = Date.now();
+  }
+}
 
 /**
  * Read a written value back until it shows, for devices that confirm a write with nothing or

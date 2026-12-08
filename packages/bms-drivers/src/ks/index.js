@@ -17,5 +17,5 @@ export const ksDrivers = [ksDefinition];
 
 export { KS_VENDOR, KsDriver, VARIANT, ksDefinition, ksInfo, ksSnapshot, statusProblem } from './driver.js';
 export { createKsSimulator } from './simulator.js';
-export { buildKsSchema, decodeKsSettings, rawToValue, valueToRaw } from './settings.js';
+export { buildKsSchema, decodeKsSettings, valueToRaw } from './settings.js';
 export * as ksProtocol from './protocol.js';

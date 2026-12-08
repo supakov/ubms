@@ -95,7 +95,7 @@ export function decimalsOf(n) {
  * an offset or a scale error.
  * @param {number} expected
  */
-export const closeTolerance = (expected) =>
+const closeTolerance = (expected) =>
   Number.isInteger(expected) ? 1e-9 : Math.min(5e-4, Math.max(1e-6, 0.5 * 10 ** -decimalsOf(expected))) + 1e-12;
 
 /**
@@ -203,12 +203,14 @@ export function fakeSerialPort(log, attach, { baudRate, kind = 'serial', chunk }
  * @param {number} [o.pollIntervalMs]
  * @param {number} [o.probeTimeoutMs]
  * @param {string} [o.linkName]
+ * @param {string} [o.kind] kind of the link pair (default 'memory')
+ * @param {number} [o.latencyMs] delivery delay of the link pair
  * @param {number} [o.chunk] notification size of the device side
  */
-export async function linkSession({ drivers, registry = new DriverRegistry(drivers), attach, selection, options, pollIntervalMs = 200, probeTimeoutMs, linkName, chunk = 20 }) {
+export async function linkSession({ drivers, registry = new DriverRegistry(drivers), attach, selection, options, pollIntervalMs = 200, probeTimeoutMs, linkName, kind, latencyMs, chunk = 20 }) {
   const log = new ProtocolLog();
   const session = new BmsSession({ registry, log, pollIntervalMs, probeTimeoutMs });
-  const { host, device } = createLinkPair({ log, name: linkName, deviceChunkSize: chunk });
+  const { host, device } = createLinkPair({ log, name: linkName, kind, latencyMs, deviceChunkSize: chunk });
   await device.open();
   const sim = attach(device);
   /** @type {any[]} */
@@ -225,6 +227,7 @@ export async function linkSession({ drivers, registry = new DriverRegistry(drive
     async close() {
       await session.disconnect();
       sim.stop?.();
+      await device.close();
     },
   };
 }

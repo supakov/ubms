@@ -3,7 +3,7 @@ import { FrameChannel, equals, u16be } from '@ubms/transport';
 import { ChannelDriver } from '../common/channel-driver.js';
 import { TEMP_LABELS } from '../common/labels.js';
 import { gattProfile, serialProfile } from '../common/links.js';
-import { clamp, compact, errorText, h4, isSerialLink, isTimeout, orNoAnswer, waitUntil } from '../common/util.js';
+import { clamp, codedError, compact, errorText, h4, isSerialLink, isTimeout, logNames, orNoAnswer, waitUntil } from '../common/util.js';
 import {
   BLOCK,
   FN,
@@ -52,7 +52,7 @@ import { createDalyBalancerSimulator } from './simulator.js';
  * definition, so an equal vendor keeps the label "Daly BMS" with the balancer registered first
  * (spec 11.5).
  */
-export const DALY_BALANCER_VENDOR = 'Daly BMS';
+const DALY_BALANCER_VENDOR = 'Daly BMS';
 
 const PROTOCOL = msg('Daly balancer (Modbus D2)');
 const MODEL = msg('Active balancer');
@@ -99,11 +99,7 @@ const MAX_TEMPERATURE = 150;
 /** @param {unknown} err */
 const isRejected = (err) => /** @type {any} */ (err)?.code === 'REJECTED';
 /** Error of an exception reply (function with bit 7 set, spec 3.5 step 1). */
-function rejectedError() {
-  const err = new Error(REJECTED);
-  /** @type {any} */ (err).code = 'REJECTED';
-  return err;
-}
+const rejectedError = () => codedError(REJECTED, 'REJECTED');
 
 // ---------------------------------------------------------------------------------------------
 // Snapshot and device info mapping (spec 6.8, 10)
@@ -259,7 +255,7 @@ export class DalyBalancerDriver extends ChannelDriver {
       await waitUntil(Math.max(this.lastIoAt, this.channel.lastFrameAt) + this.timing.gap);
       this.channel.assembler.reset();
       try {
-        return await this.channel.requestUnqueued(bytes, { match, timeout, retries: 0, name: d?.name, decode: d?.decode });
+        return await this.channel.requestUnqueued(bytes, { match, timeout, retries: 0, ...logNames(d) });
       } catch (err) {
         lastErr = err;
         if (!isTimeout(err)) throw err;

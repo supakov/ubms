@@ -31,7 +31,6 @@ import { dalyBalancerDefinition } from './driver.js';
  */
 export const dalyBalancerDrivers = [dalyBalancerDefinition];
 
-export { dalyBalancerDefinition, DalyBalancerDriver, DALY_BALANCER_VENDOR, balancerInfo, balancerSnapshot } from './driver.js';
+export { dalyBalancerDefinition, DalyBalancerDriver, balancerInfo, balancerSnapshot } from './driver.js';
 export { createDalyBalancerSimulator } from './simulator.js';
-export { buildDalyBalancerSchema, decodeBalancerSettings, rawSettingValue, settingWriteFrame } from './settings.js';
-export { VARIANT as DALY_BALANCER_VARIANT, statusSignature as dalyBalancerStatusSignature } from './protocol.js';
+export { buildDalyBalancerSchema, decodeBalancerSettings, settingWriteFrame } from './settings.js';

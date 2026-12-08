@@ -62,13 +62,6 @@ export function releaseBody(text) {
   return `${out.join('\n')}\n`;
 }
 
-/**
- * Release files of a version that are not among the given names.
- * @param {string} version
- * @param {string[]} names
- */
-export const missingFiles = (version, names) => releaseFiles(version).map((f) => f.file).filter((f) => !names.includes(f));
-
 /** @param {string} message */
 function fail(message) {
   console.error(message);
@@ -77,7 +70,7 @@ function fail(message) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, version, dir] = process.argv.slice(2);
-  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) fail('Usage: node scripts/release.mjs notes|files <version> [dir]');
+  if (!['notes', 'files'].includes(command) || !/^\d+\.\d+\.\d+$/.test(version ?? '')) fail('Usage: node scripts/release.mjs notes|files <version> [dir]');
   if (command === 'notes') {
     const file = notesFile(version);
     if (!existsSync(file)) fail(`No release notes: write docs/releases/${version}.md (see docs/releases/README.md)`);
@@ -85,15 +78,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const problems = notesProblems(version, text);
     if (problems.length) fail(`docs/releases/${version}.md:\n  ${problems.join('\n  ')}`);
     process.stdout.write(releaseBody(text));
-  } else if (command === 'files') {
+  } else {
     if (!dir || !existsSync(dir)) fail(`No such folder: ${dir}`);
     const names = readdirSync(dir);
-    const missing = missingFiles(version, names);
+    const linked = releaseFiles(version).map((f) => f.file);
+    const missing = linked.filter((f) => !names.includes(f));
     if (missing.length) fail(`Release files missing in ${dir}:\n  ${missing.join('\n  ')}\nThe About block links to them (apps/web/src/release.js).`);
-    const extra = names.filter((n) => !releaseFiles(version).some((f) => f.file === n));
+    const extra = names.filter((n) => !linked.includes(n));
     if (extra.length) console.log(`Also attached, not linked from About: ${extra.join(', ')}`);
-    console.log(`All ${releaseFiles(version).length} release files are present.`);
-  } else {
-    fail('Usage: node scripts/release.mjs notes|files <version> [dir]');
+    console.log(`All ${linked.length} release files are present.`);
   }
 }

@@ -35,10 +35,9 @@
  * - Arguments of the wrong type fail like Tauri's argument check ("invalid args `x` for command").
  *
  * window.__tauriMock.dropBle(id) and .dropSerial(handle) simulate a remote close, .requestClose()
- * a click on the window's close button (resolves with { handlers, destroyed }). .setAdapter(status)
- * changes the answer of ble_adapter_state and emits ble://adapter. .calls counts the
- * invoke calls per command; .historyKeys, .historyLines(key), .historyMeta(key) and .savedFiles
- * show what the app stored and saved.
+ * a click on the window's close button (resolves with { handlers, destroyed }). .calls counts the
+ * invoke calls per command; .historyKeys, .historyLines(key) and .savedFiles show what the app
+ * stored and saved.
  */
 (() => {
   /** @type {Map<string, Set<(e: { event: string, payload: any }) => void>>} */
@@ -47,8 +46,6 @@
     for (const h of [...(listeners.get(event) ?? [])]) h({ event, payload });
   };
   const FFE0 = '0000ffe0-0000-1000-8000-00805f9b34fb';
-  /** Answer of ble_adapter_state, changed by __tauriMock.setAdapter(). */
-  let adapter = { state: 'on', reason: null, detail: null };
   const FFE1 = '0000ffe1-0000-1000-8000-00805f9b34fb';
   /** GATT property bits (0x02 read, 0x04 write without response, 0x08 write, 0x10 notify, 0x20 indicate). */
   const props = (bits) => ({
@@ -83,11 +80,9 @@
   /** @type {ReturnType<typeof setTimeout>[]} */
   let scanTimers = [];
 
-  const transport = () => window.ubmsDebug.transport;
-
   async function simulator(driverId) {
     const def = window.ubms.registry.get(driverId);
-    const { host, device } = transport().createLinkPair({ deviceChunkSize: 20 });
+    const { host, device } = window.ubmsDebug.transport.createLinkPair({ deviceChunkSize: 20 });
     await host.open();
     await device.open();
     const sim = def.demo.create(device);
@@ -98,10 +93,11 @@
     dev.gatt.map((s) => ({ uuid: s.uuid, characteristics: s.characteristics.map((c) => ({ uuid: c.uuid, properties: props(c.bits) })) }));
 
   /** The bridge's rule: first service with the UUID, then the characteristic with a wanted property, else the first. */
-  function pick(dev, service, uuid, want) {
+  function pick(dev, service, uuid, want, lacking) {
     const list = dev.gatt.find((s) => s.uuid === service)?.characteristics.filter((c) => c.uuid === uuid) ?? [];
     const c = list.find((x) => want(props(x.bits))) ?? list[0];
     if (!c) throw `Characteristic ${uuid} not found in service ${service}`;
+    if (!want(props(c.bits))) throw lacking; // no candidate has a wanted property
     return c;
   }
 
@@ -116,18 +112,12 @@
     scanTimers = [];
   }
 
-  function forgetBle(id) {
-    const e = ble.get(id);
+  /** Drop a BLE connection (`ble` by id) or an open port (`serial` by handle). */
+  function forget(map, key) {
+    const e = map.get(key);
     e?.off();
     e?.sim?.stop?.();
-    ble.delete(id);
-  }
-
-  function forgetSerial(handle) {
-    const e = serial.get(handle);
-    e?.off();
-    e?.sim?.stop?.();
-    serial.delete(handle);
+    map.delete(key);
   }
 
   // ----- History storage and saving (history.rs) -----
@@ -192,13 +182,18 @@
     return m && line.endsWith('}') ? Number(m[1]) : null;
   }
 
-  const inRange = (t, from, to) => (from === null || t >= from) && (to === null || t <= to);
   /** last_record_time of history.rs: the newest record time (the mock looks at every line). */
   const lastTime = (lines) => lines.reduce((max, line) => {
     const t = lineTime(line);
     return t !== null && (max === null || t > max) ? t : max;
   }, null);
   const fileBytes = (lines) => lines.reduce((sum, line) => sum + utf8.encode(line).length + 1, 0);
+
+  /** Plain string order, for sort(). */
+  function compare(a, b) {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+  }
 
   function historyEntry(key) {
     let entry = history.get(key);
@@ -276,7 +271,7 @@
         historyKey(key);
         return (history.get(key)?.lines ?? []).filter((line) => {
           const t = lineTime(line);
-          return t !== null && inRange(t, from, to);
+          return t !== null && (from === null || t >= from) && (to === null || t <= to);
         });
       }
       case 'history_write_meta': {
@@ -293,7 +288,7 @@
       case 'history_list':
         return [...history]
           .map(([key, e]) => ({ key, meta: e.meta, bytes: fileBytes(e.lines), modified: e.modified, last: lastTime(e.lines) }))
-          .sort((a, b) => b.modified - a.modified || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+          .sort((a, b) => b.modified - a.modified || compare(a.key, b.key));
       case 'history_remove': {
         const key = historyKey(need(cmd, args, 'key', 'string'));
         if (history.delete(key)) persistHistory();
@@ -329,12 +324,12 @@
   const PLUGIN_DIR = 'C:/ubms-mock/plugins';
   const MAX_PLUGIN_BYTES = 1024 * 1024;
 
+  /** Order of plugins.rs and keys.rs: by file name case-insensitively, then exactly. */
+  const byFileName = (a, b) => compare(a.file.toLowerCase(), b.file.toLowerCase()) || compare(a.file, b.file);
+
   function pluginsList() {
     const given = window.__tauriMockPlugins ?? {};
-    const lower = (s) => s.toLowerCase();
-    const files = (given.plugins ?? [])
-      .filter((p) => /\.js$/i.test(p.file) && p.file.length > 3)
-      .sort((a, b) => (lower(a.file) < lower(b.file) ? -1 : lower(a.file) > lower(b.file) ? 1 : a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    const files = (given.plugins ?? []).filter((p) => /\.js$/i.test(p.file) && p.file.length > 3).sort(byFileName);
     const plugins = [];
     const errors = (given.errors ?? []).map((e) => ({ file: String(e.file), error: String(e.error) }));
     for (const p of files) {
@@ -345,11 +340,10 @@
   }
 
   function keysList() {
-    const lower = (s) => s.toLowerCase();
     const files = (window.__tauriMockKeys?.files ?? [])
       .filter((f) => /\.(bin|json)$/i.test(f.file) && !/^\.(bin|json)$/i.test(f.file))
       .map((f) => ({ file: String(f.file), hex: String(f.hex) }))
-      .sort((a, b) => (lower(a.file) < lower(b.file) ? -1 : lower(a.file) > lower(b.file) ? 1 : a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+      .sort(byFileName);
     return { dirs: ['C:/ubms-mock/keys'], files, errors: [] };
   }
 
@@ -378,7 +372,7 @@
           case 'keys_list':
             return keysList();
           case 'ble_adapter_state':
-            return { ...adapter };
+            return { state: 'on', reason: null, detail: null };
           case 'ble_scan_start': {
             stopScan();
             DEVICES.forEach((d, i) => {
@@ -404,9 +398,7 @@
             return services(connection(args.id).dev);
           case 'ble_subscribe': {
             const e = connection(args.id);
-            const c = pick(e.dev, args.service, args.characteristic, (p) => p.notify || p.indicate);
-            const p = props(c.bits);
-            if (!p.notify && !p.indicate) throw 'not supported: characteristic does not support indications or notifications';
+            const c = pick(e.dev, args.service, args.characteristic, (p) => p.notify || p.indicate, 'not supported: characteristic does not support indications or notifications');
             if (e.subscribed === c) return null; // one notify stream per characteristic
             e.off();
             e.subscribed = c;
@@ -424,15 +416,13 @@
           }
           case 'ble_write': {
             const e = connection(args.id);
-            const c = pick(e.dev, args.service, args.characteristic, (p) => p.write || p.writeWithoutResponse);
-            const p = props(c.bits);
-            if (!p.write && !p.writeWithoutResponse) throw 'not supported: the characteristic cannot be written';
+            pick(e.dev, args.service, args.characteristic, (p) => p.write || p.writeWithoutResponse, 'not supported: the characteristic cannot be written');
             await e.host.write(Uint8Array.from(args.data));
             return null;
           }
           case 'ble_disconnect':
             // Local disconnect: the bridge stops its watcher first, so no ble://disconnected.
-            forgetBle(args.id);
+            forget(ble, args.id);
             return null;
           case 'serial_list':
             return [{ path: 'COM7', name: 'USB-SERIAL CH340 (COM7)', usbVendorId: 0x1a86, usbProductId: 0x7523 }];
@@ -453,7 +443,7 @@
             return null;
           }
           case 'serial_close':
-            forgetSerial(args.handle);
+            forget(serial, args.handle);
             return null;
           default:
             throw `Unknown command ${cmd}`;
@@ -470,27 +460,19 @@
   };
 
   window.__tauriMock = {
-    /** The adapter is switched on or off: later ble_adapter_state calls answer `status`. */
-    setAdapter(status) {
-      adapter = { state: 'on', reason: null, detail: null, ...status };
-      emit('ble://adapter', { ...adapter });
-    },
     /** The device dropped the link: the bridge forgets the connection, then reports it. */
     dropBle(id) {
       if (!ble.has(id)) return false;
-      forgetBle(id);
+      forget(ble, id);
       emit('ble://disconnected', { id });
       return true;
     },
     /** A read error (adapter unplugged): the bridge forgets the port, then reports it. */
-    dropSerial(handle, reason = 'The device was unplugged') {
+    dropSerial(handle) {
       if (!serial.has(handle)) return false;
-      forgetSerial(handle);
-      emit('serial://closed', { handle, reason });
+      forget(serial, handle);
+      emit('serial://closed', { handle, reason: 'The device was unplugged' });
       return true;
-    },
-    get connectedBle() {
-      return [...ble.keys()];
     },
     get openSerial() {
       return [...serial.keys()];
@@ -515,9 +497,6 @@
     },
     historyLines(key) {
       return [...(history.get(key)?.lines ?? [])];
-    },
-    historyMeta(key) {
-      return history.get(key)?.meta ?? null;
     },
     /** Files written by save_file: { name, path, bytes, data (the base64 text as sent) }. */
     get savedFiles() {

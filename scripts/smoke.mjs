@@ -299,6 +299,10 @@ async function openPage() {
   // A page promise that never settles (awaitPromise) must not hang the whole run.
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('DevTools connection closed'));
+        return;
+      }
       const n = ++id;
       const timer = setTimeout(() => {
         pending.delete(n);
@@ -309,11 +313,6 @@ async function openPage() {
         fn(value);
       };
       pending.set(n, { resolve: done(resolve), reject: done(reject) });
-      if (ws.readyState !== WebSocket.OPEN) {
-        pending.get(n).reject(new Error('DevTools connection closed'));
-        pending.delete(n);
-        return;
-      }
       ws.send(JSON.stringify({ id: n, method, params }));
     });
   return {
@@ -386,6 +385,8 @@ const desktop = { width: 1366, height: 860, mobile: false };
 /** Text that must appear somewhere in the app (walks shadow roots). */
 const hasText = (s) =>
   `(() => { const walk = (n) => { if (n.shadowRoot && walk(n.shadowRoot)) return true; for (const c of n.children ?? []) if (walk(c)) return true; return (n.textContent ?? '').includes(${JSON.stringify(s)}); }; return walk(document.querySelector('ubms-app')); })()`;
+/** One hasText check step per text, in the given order. @param {string[]} texts */
+const hasTexts = (...texts) => texts.map((s) => ({ eval: hasText(s) }));
 
 /** The root font size after a text size change (CSS pixels), and no page wide horizontal scroll. */
 const textSizeIs = (/** @type {number} */ px) =>
@@ -731,17 +732,12 @@ const scenarios = [
         // The desktop app links to its release notes but not to the downloads.
         { eval: `!!${viewPart('view-more', 'a[href*="/releases/tag/"]')} && !${viewPart('view-more', '.downloads')}` },
         { hash: '/plugins', wait: 900, shot: 'tauri-plugins-phone' },
-        { eval: hasText('C:/ubms-mock/plugins') },
-        { eval: hasText('Example BMS') },
-        { eval: hasText('example-bms.js') },
-        { eval: hasText('EXB1 example protocol') },
-        { eval: hasText('zz-broken.js') },
-        { eval: hasText('register(api) failed: Broken on purpose') },
-        { eval: hasText('The file is larger than 1 MiB') },
+        ...hasTexts('C:/ubms-mock/plugins', 'Example BMS', 'example-bms.js', 'EXB1 example protocol'),
+        // The plugin that failed in register() and the file the bridge refused.
+        ...hasTexts('zz-broken.js', 'register(api) failed: Broken on purpose', 'The file is larger than 1 MiB'),
         // Key files: read before the first screen, checked by the drivers, shown below the plugins.
         { eval: `window.ubms.state.keyFiles.ready && window.ubms.state.keyFiles.failures.map((f) => f.file).join() === 'ecoflow-key-table.bin' && window.ubms.state.keyFiles.ignored.join() === 'other.bin'` },
-        { eval: hasText('C:/ubms-mock/keys') },
-        { eval: hasText('The file has 4 bytes instead of 65280.') },
+        ...hasTexts('C:/ubms-mock/keys', 'The file has 4 bytes instead of 65280.'),
         // Offered like a built-in driver: device type list, detection and the demo list.
         { eval: `(window.ubms.setPref('transport', 'serial'), true)`, hash: '/connect', wait: 900 },
         { eval: `!!${viewPart('view-connect', 'option[value="family:example"]')} && !!${viewPart('view-connect', 'option[value="example-bms"]')}` },
@@ -858,8 +854,7 @@ const scenarios = [
         },
         // A meter: driver extra values (energy, capacity, duration) get their own charts.
         { hash: '/charts', wait: 1500 },
-        { eval: hasText('Energy') },
-        { eval: hasText('Duration') },
+        ...hasTexts('Energy', 'Duration'),
         { eval: `(${chartsView}.shadowRoot.querySelector('.chips button:last-child').scrollIntoView(), true)`, wait: 300 },
         { eval: `(() => { const v = ${chartsView}; const c = [...v.shadowRoot.querySelectorAll('ui-chart')].at(-1); c.scrollIntoView(); return true; })()`, wait: 600, shot: 'charts-atorch-phone' },
         { eval: chartsDrawn(5) },
@@ -879,8 +874,7 @@ const scenarios = [
         { eval: `(window.ubms.setPref('chartRange', '1h'), true)`, hash: '/charts', wait: 1500, shot: 'charts-stored-phone' },
         { eval: chartsDrawn(4) },
         { eval: chartsCsv(800) },
-        { eval: hasText('Browser storage on this device') },
-        { eval: hasText('Smoke stored BMS') },
+        ...hasTexts('Browser storage on this device', 'Smoke stored BMS'),
         { eval: chartsAligned },
         { eval: `(window.ubms.setPref('chartRange', 'all'), window.ubms.setPref('chartCells', 'all'), true)`, wait: 1200 },
         { eval: chartsDrawn(4) },

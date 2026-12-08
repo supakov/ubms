@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { missingFiles, notesDir, notesFile, notesProblems, releaseBody, root } from '../release.mjs';
+import { notesDir, notesFile, notesProblems, releaseBody, root } from '../release.mjs';
 import { releaseFileUrl, releaseFiles, releaseGroups, releasePageUrl } from '../../apps/web/src/release.js';
 
 const read = (/** @type {string} */ rel) => readFileSync(path.join(root, rel), 'utf8');
@@ -93,7 +93,6 @@ test('files fails when a linked release file was not built', () => {
     const bad = run(['files', '1.2.3', dir]);
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /ubms_1\.2\.3_android\.apk/);
-    assert.deepEqual(missingFiles('1.2.3', ['ubms.html']).length, releaseFiles('1.2.3').length - 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

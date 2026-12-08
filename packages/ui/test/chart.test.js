@@ -165,7 +165,6 @@ test('an exported chart keeps the default label size at any text size', () => {
       { id: 'i', label: 'Current', points: Array.from({ length: 31 }, (_, i) => ({ t: from + i * 10_000, v: -5 + i })) },
     ];
     chart.unit = 'V';
-    chart.legend = true;
     /** @type {string[]} */
     const fonts = [];
     const ctx = new Proxy(/** @type {Record<string | symbol, any>} */ ({ measureText: (/** @type {string} */ s) => ({ width: String(s).length * 6 }) }), {

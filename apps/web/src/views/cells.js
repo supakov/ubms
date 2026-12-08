@@ -1,12 +1,10 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t } from '@ubms/ui';
+import { define, sharedStyles, icon, t } from '@ubms/ui';
 import { num } from '../format.js';
+import { AppView } from './view.js';
 
-export class ViewCells extends UiElement {
-  static properties = {
-    ctrl: { attribute: false },
-    mode: { state: true },
-  };
+export class ViewCells extends AppView {
+  static properties = { mode: { state: true } };
 
   static styles = [
     sharedStyles,
@@ -129,15 +127,13 @@ export class ViewCells extends UiElement {
 
   constructor() {
     super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
     /** @type {'voltage'|'deviation'} */
     this.mode = 'voltage';
   }
 
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => ({ snapshot: s.snapshot }));
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { snapshot: s.snapshot };
   }
 
   render() {

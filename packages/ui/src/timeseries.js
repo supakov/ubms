@@ -149,32 +149,18 @@ export function createSeriesStore(backend) {
 /* ---------------------------------------------------------------------------------------------- */
 
 /**
- * Index of the first record with t >= time (records sorted by t).
+ * Binary search in records sorted by t: index of the first record with t >= time, or with
+ * t > time when `after` is set. Returns the length when there is none.
  * @param {Array<{ t: number }>} arr
  * @param {number} time
+ * @param {boolean} [after]
  */
-function lowerBound(arr, time) {
+export function bisect(arr, time, after = false) {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (arr[mid].t < time) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/**
- * Index of the first record with t > time (records sorted by t).
- * @param {Array<{ t: number }>} arr
- * @param {number} time
- */
-function upperBound(arr, time) {
-  let lo = 0;
-  let hi = arr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (arr[mid].t <= time) lo = mid + 1;
+    if (after ? arr[mid].t <= time : arr[mid].t < time) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -205,7 +191,7 @@ export function memoryBackend() {
           arr.push(r);
           continue;
         }
-        const i = lowerBound(arr, r.t);
+        const i = bisect(arr, r.t);
         if (arr[i]?.t === r.t) arr[i] = r;
         else arr.splice(i, 0, r);
       }
@@ -214,7 +200,7 @@ export function memoryBackend() {
       const arr = data.get(key);
       if (!arr) return [];
       const { from, to } = bounds(range);
-      return arr.slice(lowerBound(arr, from), upperBound(arr, to));
+      return arr.slice(bisect(arr, from), bisect(arr, to, true));
     },
     async writeMeta(key, meta) {
       metas.set(key, clone(meta));
@@ -233,7 +219,7 @@ export function memoryBackend() {
     async prune(key, before) {
       const arr = data.get(key);
       if (!arr) return 0;
-      const n = lowerBound(arr, before);
+      const n = bisect(arr, before);
       arr.splice(0, n);
       return n;
     },
@@ -555,8 +541,8 @@ export function tauriFileBackend(invoke) {
  */
 export function downsampleMinMax(points, from, to, buckets) {
   if (!points?.length) return [];
-  const lo = lowerBound(points, isNum(from) ? from : -Infinity);
-  const hi = upperBound(points, isNum(to) ? to : Infinity);
+  const lo = bisect(points, isNum(from) ? from : -Infinity);
+  const hi = bisect(points, isNum(to) ? to : Infinity, true);
   const n = Math.max(1, Math.floor(buckets) || 1);
   if (hi - lo <= n * 4 || !(to > from) || !isNum(from) || !isNum(to)) {
     const out = [];

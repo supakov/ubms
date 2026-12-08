@@ -1,13 +1,12 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t } from '@ubms/ui';
+import { define, sharedStyles, icon, t } from '@ubms/ui';
+import { AppView } from './view.js';
 
 /**
  * Plugins of the desktop app (docs/plugins.md): the folders that are read, every loaded plugin
  * with its drivers, and every file that was not loaded with the reason.
  */
-export class ViewPlugins extends UiElement {
-  static properties = { ctrl: { attribute: false } };
-
+export class ViewPlugins extends AppView {
   static styles = [
     sharedStyles,
     css`
@@ -96,23 +95,16 @@ export class ViewPlugins extends UiElement {
     `,
   ];
 
-  constructor() {
-    super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
-  }
-
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => s.plugins);
-    this.keys = new StoreController(this, this.ctrl.store, (s) => s.keyFiles);
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { plugins: s.plugins, keyFiles: s.keyFiles };
   }
 
   render() {
     if (!this.ctrl.state.env.tauri) {
       return html`<div class="card"><p class="muted">${t('Plugins are available in the desktop app only.')}</p></div>`;
     }
-    const { dirs, plugins, failures } = this.sc.value;
+    const { dirs, plugins, failures } = this.sc.value.plugins;
     return html`
       <div class="note">${icon('warning', { size: 18 })}<span>${t('A plugin runs with the full rights of the app. Install only plugins you trust.')}</span></div>
       <div class="section-title">${t('Plugin folders')}</div>
@@ -141,7 +133,7 @@ export class ViewPlugins extends UiElement {
 
   /** Key files of the desktop app (docs/key-files.md). */
   #keyFiles() {
-    const { dirs, loaded, failures, ignored } = this.keys.value;
+    const { dirs, loaded, failures, ignored } = this.sc.value.keyFiles;
     return html`
       <div class="section-title">${t('Key files')}</div>
       <div class="card">

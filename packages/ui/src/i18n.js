@@ -132,16 +132,6 @@ export function createI18n({ fallback = 'en' } = {}) {
     get locale() {
       return locale;
     },
-    get fallback() {
-      return fallback;
-    },
-    /** @param {string} loc */
-    catalog(loc) {
-      return catalogs.get(loc) ?? {};
-    },
-    locales() {
-      return [...catalogs.keys()];
-    },
   };
 }
 

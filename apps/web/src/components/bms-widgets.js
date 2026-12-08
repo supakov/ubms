@@ -1,5 +1,5 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, icon, t } from '@ubms/ui';
+import { UiElement, define, sharedStyles, boxSizing, icon, t } from '@ubms/ui';
 import { SEVERITY_ORDER } from '@ubms/bms-core';
 import { num } from '../format.js';
 
@@ -12,11 +12,7 @@ export class BmsCellBars extends UiElement {
   };
 
   static styles = css`
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
+    ${boxSizing}
     :host {
       display: block;
     }

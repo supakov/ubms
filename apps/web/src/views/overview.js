@@ -1,8 +1,9 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t, confirmDialog } from '@ubms/ui';
+import { define, sharedStyles, icon, t, confirmDialog } from '@ubms/ui';
 import { fieldMap, msg, portTotals } from '@ubms/bms-core';
 import { num, autoDecimals, hoursDuration } from '../format.js';
 import '../components/bms-widgets.js';
+import { AppView } from './view.js';
 
 const SWITCHES = [
   { key: 'charge', id: 'switch.charge', label: msg('Charge'), icon: 'bolt' },
@@ -29,9 +30,8 @@ function portIcon(id) {
   return 'bolt';
 }
 
-export class ViewOverview extends UiElement {
+export class ViewOverview extends AppView {
   static properties = {
-    ctrl: { attribute: false },
     pending: { state: true },
     switching: { state: true },
   };
@@ -270,16 +270,14 @@ export class ViewOverview extends UiElement {
 
   constructor() {
     super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
     /** @type {Record<string, boolean>} */
     this.pending = {};
     this.switching = false;
   }
 
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => ({ snapshot: s.snapshot, rev: s.historyRev, device: s.device }));
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { snapshot: s.snapshot, rev: s.historyRev, device: s.device };
   }
 
   render() {
@@ -531,35 +529,25 @@ export class ViewOverview extends UiElement {
     </section>`;
   }
 
+  /** Sparklines of the last ten minutes: power in and out, current, voltage. */
   #trend() {
     const h = this.ctrl.session.history;
     const win = 10 * 60 * 1000;
     const current = h.series('current', win);
-    const voltage = h.series('voltage', win);
-    const input = h.series('input', win);
-    const output = h.series('output', win);
-    if (current.length < 3 && voltage.length < 3 && input.length < 3 && output.length < 3) return nothing;
     const last = current.at(-1)?.v ?? 0;
-    /** @param {Array<{ v: number }>} pts */
-    const range = (pts) => `${num(Math.min(...pts.map((p) => p.v)), 0)} / ${num(Math.max(...pts.map((p) => p.v)), 0)} W`;
+    const rows = [
+      { label: t('Input power'), points: h.series('input', win), decimals: 0, unit: 'W', zero: true, tone: 'charge' },
+      { label: t('Output power'), points: h.series('output', win), decimals: 0, unit: 'W', zero: true, tone: 'discharge' },
+      { label: t('Current'), points: current, decimals: 1, unit: 'A', zero: true, tone: last > 0.15 ? 'charge' : last < -0.15 ? 'discharge' : '' },
+      { label: t('Voltage'), points: h.series('voltage', win), decimals: 2, unit: 'V', zero: false, tone: undefined },
+    ].filter((r) => r.points.length > 2);
+    if (!rows.length) return nothing;
     return html`<section class="card">
       <h2>${icon('current', { size: 18 })}${t('Last 10 minutes')}<a href="#/charts">${t('Charts')}</a></h2>
-      ${input.length > 2
-        ? html`<div class="trend-label"><span>${t('Input power')}</span><span>${range(input)}</span></div>
-            <ui-sparkline .points=${input} zero tone="charge"></ui-sparkline>`
-        : nothing}
-      ${output.length > 2
-        ? html`<div class="trend-label"><span>${t('Output power')}</span><span>${range(output)}</span></div>
-            <ui-sparkline .points=${output} zero tone="discharge"></ui-sparkline>`
-        : nothing}
-      ${current.length > 2
-        ? html`<div class="trend-label"><span>${t('Current')}</span><span>${num(Math.min(...current.map((p) => p.v)), 1)} / ${num(Math.max(...current.map((p) => p.v)), 1)} A</span></div>
-            <ui-sparkline .points=${current} zero tone=${last > 0.15 ? 'charge' : last < -0.15 ? 'discharge' : ''}></ui-sparkline>`
-        : nothing}
-      ${voltage.length > 2
-        ? html`<div class="trend-label"><span>${t('Voltage')}</span><span>${num(Math.min(...voltage.map((p) => p.v)), 2)} / ${num(Math.max(...voltage.map((p) => p.v)), 2)} V</span></div>
-            <ui-sparkline .points=${voltage}></ui-sparkline>`
-        : nothing}
+      ${rows.map(
+        (r) => html`<div class="trend-label"><span>${r.label}</span><span>${num(Math.min(...r.points.map((p) => p.v)), r.decimals)} / ${num(Math.max(...r.points.map((p) => p.v)), r.decimals)} ${r.unit}</span></div>
+          <ui-sparkline .points=${r.points} ?zero=${r.zero} tone=${r.tone ?? nothing}></ui-sparkline>`,
+      )}
     </section>`;
   }
 

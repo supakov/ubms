@@ -16,8 +16,7 @@ export class HashRouter extends Store {
     super(/** @type {{ route: Route }} */ ({ route: { name: '', params: {}, path: '', query: {} } }));
     this.routes = routes.map((r) => ({ ...r, ...compile(r.path) }));
     this.fallbackPath = fallbackPath;
-    this.onHash = () => this.#sync();
-    if (typeof window !== 'undefined') window.addEventListener('hashchange', this.onHash);
+    if (typeof window !== 'undefined') window.addEventListener('hashchange', () => this.#sync());
     this.#sync();
   }
 
@@ -65,15 +64,6 @@ export class HashRouter extends Store {
     } else if (location.hash !== url) {
       location.hash = url;
     }
-  }
-
-  back(fallback = this.fallbackPath) {
-    if (typeof history !== 'undefined' && history.length > 1) history.back();
-    else this.navigate(fallback, { replace: true });
-  }
-
-  dispose() {
-    if (typeof window !== 'undefined') window.removeEventListener('hashchange', this.onHash);
   }
 }
 

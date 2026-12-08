@@ -1,11 +1,10 @@
 import { html, css } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t, copyText, toast } from '@ubms/ui';
+import { define, sharedStyles, icon, t, copyText, toast } from '@ubms/ui';
 import { shortUuid } from '@ubms/transport';
 import { num, duration, linkKindLabel } from '../format.js';
+import { AppView } from './view.js';
 
-export class ViewInfo extends UiElement {
-  static properties = { ctrl: { attribute: false } };
-
+export class ViewInfo extends AppView {
   static styles = [
     sharedStyles,
     css`
@@ -47,15 +46,9 @@ export class ViewInfo extends UiElement {
     `,
   ];
 
-  constructor() {
-    super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
-  }
-
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => ({ info: s.info, device: s.device }));
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { info: s.info, device: s.device };
   }
 
   #rows() {

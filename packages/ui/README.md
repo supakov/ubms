@@ -8,14 +8,14 @@ battery management systems and is meant to move to its own repository.
 
 | Module | Purpose |
 | --- | --- |
-| `theme.js` | Design tokens as CSS custom properties, `applyGlobalStyles()`, `applyTheme('auto'|'light'|'dark')`, `sharedStyles` (buttons, inputs, cards, chips). |
+| `theme.js` | Design tokens as CSS custom properties, `applyGlobalStyles()`, `applyTheme('auto'|'light'|'dark')`, `sharedStyles` (buttons, inputs, cards, chips), `boxSizing`. |
 | `element.js` | `UiElement` base class (re-renders on locale change, `fire()` helper) and `define()`. |
 | `i18n.js` | Translation runtime with English source keys, plurals (`Intl.PluralRules`), interpolation, context keys, number and date formatting, `negotiateLocale()`, `msg()` to mark texts translated later. |
 | `store.js` | `Store` (observable state) and `StoreController` (re-render on selected slice changes). |
 | `router.js` | `HashRouter` with optional parameters and query strings. |
 | `storage.js` | Namespaced, guarded `localStorage` JSON wrapper with in-memory fallback. |
 | `files.js` | `downloadFile()`, `pickFile()`, `copyText()`, `setFileSaver()` (a native save dialog, for example in a desktop shell). |
-| `timeseries.js` | `createSeriesStore()` with the backends `indexedDbBackend(name)`, `tauriFileBackend()`, `memoryBackend()` and `fallbackBackend()`; `downsampleMinMax()`, `csvEscape()`, `toCsv()`. |
+| `timeseries.js` | `createSeriesStore()` with the backends `indexedDbBackend(name)`, `tauriFileBackend()`, `memoryBackend()` and `fallbackBackend()`; `downsampleMinMax()`, `bisect()`, `csvEscape()`, `toCsv()`. |
 | `icons.js` | Inline SVG stroke icons: `icon('bluetooth')`. |
 | `components/nav.js` | `<ui-nav>`: bottom tab bar on phones, side rail on wide screens (`brand`, optional `brand-icon`, `label`). |
 | `components/widgets.js` | `<ui-stat>`, `<ui-ring>`, `<ui-sparkline>`, `<ui-switch>`, `<ui-segmented>`, `<ui-empty>`, `<ui-list-row>`. |

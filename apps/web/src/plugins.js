@@ -50,6 +50,7 @@ import {
   withTimeout,
 } from '@ubms/transport';
 import { SimBattery } from '@ubms/bms-drivers';
+import { interpolate } from '@ubms/ui/i18n';
 
 /**
  * Desktop plugins (docs/plugins.md): one ES module per `.js` file in a `plugins` folder next to
@@ -173,11 +174,6 @@ export class PluginProblem extends Error {
 
 /** @param {string} message @param {Record<string, any>} [params] */
 const problem = (message, params = {}) => new PluginProblem(message, params);
-
-/** English text with placeholders filled, for the protocol log. @param {string} text @param {Record<string, any>} params */
-function fill(text, params) {
-  return text.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m));
-}
 
 /** @param {unknown} err */
 const errorText = (err) => (err instanceof Error ? err.message : String(err));
@@ -368,7 +364,7 @@ export async function loadPlugins({ list, registry, log, api, importModule = imp
   /** @param {string} file @param {string} message @param {Record<string, any>} [params] */
   const fail = (file, message, params = {}) => {
     report.failures.push({ file, message, params });
-    log?.warn(`Plugin ${file || 'list'}: ${fill(message, params)}`, { source: LOG_SOURCE });
+    log?.warn(`Plugin ${file || 'list'}: ${interpolate(message, params)}`, { source: LOG_SOURCE });
   };
   /** @type {any} */
   let listing;

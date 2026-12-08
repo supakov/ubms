@@ -521,7 +521,7 @@ export class AppController {
       if (/** @type {any} */ (err)?.name === 'NotFoundError') return;
       throw err;
     }
-    await this.#connect({ kind: 'serial', handle: port, selection, options: this.#serialOptions() });
+    await this.#connect({ kind: 'serial', handle: port, selection });
   }
 
   /** RS485 device address or board number from the Connect screen; empty for the protocol default. */
@@ -648,9 +648,7 @@ export class AppController {
   async connectSerialPort(port, selection = this.state.prefs.selection) {
     const handle = (this.serialHandles ?? []).find((/** @type {any} */ h) => h.info.path === port.path);
     if (!handle) return;
-    const address = Number.parseInt(this.state.prefs.serialAddress, 10);
-    const options = Number.isFinite(address) ? { address, board: address } : {};
-    await this.#connect({ kind: 'serial', handle, selection, options });
+    await this.#connect({ kind: 'serial', handle, selection });
   }
 
   /** @param {RecentDevice} recent */
@@ -742,8 +740,7 @@ export class AppController {
 
   /** @param {import('@ubms/bms-core/session').ConnectTarget} target */
   async #connect(target) {
-    // Granted ports (Recent devices) come without options: use the RS485 address of the Connect
-    // screen, like the port chooser does.
+    // Serial ports use the RS485 address of the Connect screen.
     if (target.kind === 'serial' && !target.options) target = { ...target, options: this.#serialOptions() };
     // Values the user entered for this device before (`remember` fields, for example a serial number).
     const deviceKey = this.#deviceKey(target);

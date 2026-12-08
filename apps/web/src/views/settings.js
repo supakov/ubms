@@ -1,8 +1,9 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t, confirmDialog, toast, pickFile } from '@ubms/ui';
+import { define, sharedStyles, icon, t, confirmDialog, toast, pickFile } from '@ubms/ui';
 import { coerce, validateValue, validateAll, warnAll, fieldMap } from '@ubms/bms-core';
 import { num, inputNum, fieldValue, ago } from '../format.js';
 import { router } from '../app.js';
+import { AppView } from './view.js';
 
 /**
  * @typedef {import('@ubms/bms-core/settings').SettingField} SettingField
@@ -28,9 +29,8 @@ export function numberInputMode(min) {
   return min !== undefined && min >= 0 ? 'decimal' : 'text';
 }
 
-export class ViewSettings extends UiElement {
+export class ViewSettings extends AppView {
   static properties = {
-    ctrl: { attribute: false },
     group: { type: String },
     edits: { state: true },
     busy: { state: true },
@@ -291,8 +291,6 @@ export class ViewSettings extends UiElement {
 
   constructor() {
     super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
     this.group = '';
     /** @type {Record<string, Edit>} */
     this.edits = {};
@@ -307,9 +305,9 @@ export class ViewSettings extends UiElement {
     this.typed = {};
   }
 
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => ({ settings: s.settings, showAdvanced: s.prefs.showAdvanced, state: s.state }));
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { settings: s.settings, showAdvanced: s.prefs.showAdvanced, state: s.state };
   }
 
   updated() {
@@ -498,11 +496,6 @@ export class ViewSettings extends UiElement {
     `;
   }
 
-  /** Show a field warning only while some edit is pending (not for the stored device state). @param {string} _id */
-  #touchesWarning(_id) {
-    return Object.keys(this.edits).length > 0;
-  }
-
   #mergedValues() {
     const merged = { ...(this.sc.value.settings.values ?? {}) };
     for (const [id, e] of Object.entries(this.edits)) if (e.value !== undefined) merged[id] = e.value;
@@ -525,6 +518,8 @@ export class ViewSettings extends UiElement {
     const range =
       f.type === 'number' && f.min !== undefined && f.max !== undefined ? `${num(f.min, f.decimals ?? 3)}–${num(f.max, f.decimals ?? 3)}${f.unit ? ` ${f.unit}` : ''}` : '';
     const inline = f.type === 'boolean' || (f.type === 'action' && !f.argument) || !writable;
+    // A field warning shows only while some edit is pending, not for the stored device state.
+    const pending = Object.keys(this.edits).length > 0;
     return html`<div class="row ${dirty ? 'dirty' : ''} ${inline ? 'inline' : ''}">
       <div>
         <div class="label">${dirty ? html`<span class="dot"></span>` : nothing}${t(f.label)}</div>
@@ -533,7 +528,7 @@ export class ViewSettings extends UiElement {
       </div>
       <div class="control">${f.type === 'action' ? this.#action(f) : writable ? this.#control(f, value, edit) : html`<span class="ro">${fieldValue(f, value)}</span>`}</div>
       ${error ? html`<div class="err">${icon('alert', { size: 15 })}${error}</div>` : nothing}
-      ${!error && warning && (dirty || this.#touchesWarning(f.id)) ? html`<div class="res-warn">${icon('warning', { size: 15 })} ${t(warning)}</div>` : nothing}
+      ${!error && warning && pending ? html`<div class="res-warn">${icon('warning', { size: 15 })} ${t(warning)}</div>` : nothing}
       ${!dirty && result
         ? result.ok && f.writeOnly
           ? html`<div class="res-ok">${t('Sent. The device does not report this value, so it cannot be checked.')}</div>`

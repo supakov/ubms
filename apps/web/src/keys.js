@@ -1,6 +1,7 @@
 import { msg } from '@ubms/bms-core';
 import { fromHex, withTimeout } from '@ubms/transport';
 import { installKeyFiles } from '@ubms/bms-drivers';
+import { interpolate } from '@ubms/ui/i18n';
 
 /**
  * Key files of the desktop app (docs/key-files.md): key material that replaces the copy built into
@@ -32,11 +33,6 @@ const LOG_SOURCE = 'keys';
 /** Texts of the Rust bridge (keys.rs), listed here so they are translated. */
 export const KEY_BRIDGE_ERRORS = [msg('A key file with this name was already read from an earlier folder')];
 
-/** @param {string} text @param {Record<string, any>} params */
-function fill(text, params) {
-  return text.replace(/\{(\w+)\}/g, (m, name) => (name in params ? String(params[name]) : m));
-}
-
 /** @param {unknown} err */
 const errorText = (err) => (err instanceof Error ? err.message : String(err));
 
@@ -56,7 +52,7 @@ export async function loadKeys({ list, log, install = installKeyFiles, timeoutMs
   /** @param {string} file @param {string} message @param {Record<string, any>} [params] */
   const fail = (file, message, params = {}) => {
     report.failures.push({ file, message, params });
-    log?.warn(`Key file ${file || 'list'}: ${fill(message, params)}`, { source: LOG_SOURCE });
+    log?.warn(`Key file ${file || 'list'}: ${interpolate(message, params)}`, { source: LOG_SOURCE });
   };
   /** @type {any} */
   let listing;

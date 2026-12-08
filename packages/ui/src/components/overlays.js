@@ -1,6 +1,6 @@
 import { html, css, nothing } from 'lit';
 import { UiElement, define } from '../element.js';
-import { sharedStyles } from '../theme.js';
+import { sharedStyles, boxSizing } from '../theme.js';
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 
@@ -12,7 +12,6 @@ export class UiDialog extends UiElement {
   static properties = {
     heading: { type: String },
     open: { type: Boolean, reflect: true },
-    wide: { type: Boolean },
   };
 
   static styles = [
@@ -27,9 +26,6 @@ export class UiDialog extends UiElement {
         background: var(--ui-surface);
         color: var(--ui-text);
         box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
-      }
-      dialog.wide {
-        max-width: min(860px, calc(100vw - 32px));
       }
       dialog::backdrop {
         background: var(--ui-scrim);
@@ -63,9 +59,6 @@ export class UiDialog extends UiElement {
           border-radius: 20px 20px 0 0;
           padding-bottom: env(safe-area-inset-bottom);
         }
-        dialog.wide {
-          max-width: 100vw;
-        }
         footer ::slotted(*) {
           flex: 1;
         }
@@ -77,7 +70,6 @@ export class UiDialog extends UiElement {
     super();
     this.heading = '';
     this.open = false;
-    this.wide = false;
   }
 
   /** Closes the dialog on a press that starts and ends on the backdrop. */
@@ -100,7 +92,6 @@ export class UiDialog extends UiElement {
 
   render() {
     return html`<dialog
-      class=${this.wide ? 'wide' : ''}
       @close=${this.#onClose}
       @pointerdown=${this.#dismiss.pointerdown}
       @click=${this.#dismiss.click}
@@ -218,11 +209,7 @@ export class UiToaster extends UiElement {
   static properties = { items: { state: true } };
 
   static styles = css`
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
+    ${boxSizing}
     :host {
       position: fixed;
       z-index: 50;
@@ -337,11 +324,7 @@ export class UiHexview extends UiElement {
   };
 
   static styles = css`
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
+    ${boxSizing}
     :host {
       display: block;
     }

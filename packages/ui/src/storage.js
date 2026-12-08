@@ -63,21 +63,5 @@ export function createStorage(namespace) {
         unsaved.add(key);
       }
     },
-    /** Remove every key of this namespace. */
-    clear() {
-      memory.clear();
-      try {
-        const s = ls();
-        if (!s) return;
-        const keys = [];
-        for (let i = 0; i < s.length; i++) {
-          const k = s.key(i);
-          if (k?.startsWith(prefix)) keys.push(k);
-        }
-        for (const k of keys) s.removeItem(k);
-      } catch {
-        /* ignore */
-      }
-    },
   };
 }

@@ -1,4 +1,4 @@
-import { css, unsafeCSS } from 'lit';
+import { css } from 'lit';
 
 /**
  * Design tokens as CSS custom properties. They are declared on :root (document level), so they
@@ -153,16 +153,21 @@ export function applyTextScale(scale) {
   }
 }
 
-/**
- * Shared component styles: typography helpers, buttons, inputs, cards, chips.
- * Components include it in `static styles`.
- */
-export const sharedStyles = css`
+/** Border-box sizing in a shadow root; part of `sharedStyles`, for components that need only this. */
+export const boxSizing = css`
   *,
   *::before,
   *::after {
     box-sizing: border-box;
   }
+`;
+
+/**
+ * Shared component styles: typography helpers, buttons, inputs, cards, chips.
+ * Components include it in `static styles`.
+ */
+export const sharedStyles = css`
+  ${boxSizing}
   :host {
     font-family: var(--ui-font);
     color: var(--ui-text);
@@ -337,5 +342,3 @@ export const sharedStyles = css`
     margin: 18px 4px 8px;
   }
 `;
-
-export { unsafeCSS };

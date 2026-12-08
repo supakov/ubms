@@ -1,7 +1,8 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t } from '@ubms/ui';
+import { define, sharedStyles, icon, t } from '@ubms/ui';
 import { msg } from '@ubms/bms-core';
 import { ago } from '../format.js';
+import { AppView, activateOnKey } from './view.js';
 
 const REASONS = {
   ble: {
@@ -25,9 +26,7 @@ const REASONS = {
   },
 };
 
-export class ViewConnect extends UiElement {
-  static properties = { ctrl: { attribute: false } };
-
+export class ViewConnect extends AppView {
   static styles = [
     sharedStyles,
     css`
@@ -166,25 +165,10 @@ export class ViewConnect extends UiElement {
     `,
   ];
 
-  constructor() {
-    super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
-  }
-
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => ({
-      prefs: s.prefs,
-      availability: s.availability,
-      state: s.state,
-      error: s.error,
-      detect: s.detect,
-      recent: s.recent,
-      env: s.env,
-      scan: s.scan,
-      ports: s.ports,
-    }));
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    const { prefs, availability, state, error, detect, recent, env, scan, ports } = s;
+    return { prefs, availability, state, error, detect, recent, env, scan, ports };
   }
 
   updated() {
@@ -453,13 +437,3 @@ export class ViewConnect extends UiElement {
   };
 }
 define('view-connect', ViewConnect);
-
-/**
- * Enter and Space activate a clickable list row (role="button") like a real button.
- * @param {KeyboardEvent} e
- */
-function activateOnKey(e) {
-  if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
-  e.preventDefault();
-  /** @type {HTMLElement} */ (e.currentTarget).click();
-}

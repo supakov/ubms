@@ -1,6 +1,7 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t, pickFile, toast, copyText } from '@ubms/ui';
+import { define, sharedStyles, icon, t, pickFile, toast, copyText } from '@ubms/ui';
 import { ProtocolLog, hex } from '@ubms/transport';
+import { AppView, activateOnKey } from './view.js';
 
 const KINDS = /** @type {const} */ (['tx', 'rx', 'frame', 'event', 'warn', 'error', 'debug']);
 const PAGE = 300;
@@ -31,9 +32,8 @@ export function entryMatches(e, query) {
  * Protocol log viewer: live list with filters, expandable entries (hex dump + decoded fields),
  * pause, export (JSON with decoded frames, or text) and opening saved logs.
  */
-export class ViewLog extends UiElement {
+export class ViewLog extends AppView {
   static properties = {
-    ctrl: { attribute: false },
     paused: { state: true },
     filters: { state: true },
     expanded: { state: true },
@@ -184,8 +184,6 @@ export class ViewLog extends UiElement {
 
   constructor() {
     super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
     this.paused = false;
     /** @type {Record<string, boolean>} */
     this.filters = { tx: true, rx: false, frame: true, event: true, warn: true, error: true, debug: false };
@@ -199,9 +197,13 @@ export class ViewLog extends UiElement {
     this.raf = 0;
   }
 
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { logRaw: s.prefs.logRaw };
+  }
+
   connectedCallback() {
     super.connectedCallback();
-    this.prefs = new StoreController(this, this.ctrl.store, (s) => ({ logRaw: s.prefs.logRaw }));
     this.filters = { ...this.filters, rx: this.ctrl.state.prefs.logRaw };
     const schedule = () => {
       if (this.paused || this.imported || this.raf) return;
@@ -356,13 +358,6 @@ export class ViewLog extends UiElement {
   };
 }
 define('view-log', ViewLog);
-
-/** Enter and Space expand an entry head like a click. @param {KeyboardEvent} e */
-function activateOnKey(e) {
-  if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
-  e.preventDefault();
-  /** @type {HTMLElement} */ (e.currentTarget).click();
-}
 
 /** JSON replacer that keeps byte arrays readable. @param {string} _k @param {any} v */
 function replacer(_k, v) {

@@ -2,7 +2,7 @@ import { html, css, nothing } from 'lit';
 import { UiElement, define } from '../element.js';
 import { sharedStyles } from '../theme.js';
 import { i18n, t } from '../i18n.js';
-import { downsampleMinMax } from '../timeseries.js';
+import { downsampleMinMax, bisect } from '../timeseries.js';
 
 /**
  * Time series line chart on a canvas: several series sharing one y axis, nice ticks, local time
@@ -229,15 +229,8 @@ export function splitSegments(points, gapMs) {
  * @returns {P | null}
  */
 export function nearestPoint(points, time, tolerance = Infinity) {
-  const n = points?.length ?? 0;
-  if (!n || !isNum(time)) return null;
-  let lo = 0;
-  let hi = n;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (points[mid].t < time) lo = mid + 1;
-    else hi = mid;
-  }
+  if (!points?.length || !isNum(time)) return null;
+  const lo = bisect(points, time);
   /** @type {P | null} */
   let best = null;
   for (const i of [lo - 1, lo]) {
@@ -367,7 +360,7 @@ function tickFormat(step) {
 /** Label size in CSS pixels at the browser's default root font size (16 px); see applyTextScale(). */
 const FONT_SIZE = 11;
 const DEFAULT_ROOT_PX = 16;
-const PROPS_THAT_REDRAW = ['series', 'from', 'to', 'unit', 'decimals', 'interval', 'height', 'zero', 'min', 'max', 'hidden', 'area', 'gutter'];
+const PROPS_THAT_REDRAW = ['series', 'from', 'to', 'unit', 'interval', 'height', 'zero', 'hidden', 'gutter'];
 /** A tap this close to the crosshair (CSS pixels) hides it on touch screens. */
 const TAP_HIDE_PX = 12;
 
@@ -409,16 +402,11 @@ export class UiChart extends UiElement {
     from: { type: Number },
     to: { type: Number },
     unit: { type: String },
-    decimals: { type: Number },
     interval: { type: Number },
     height: { type: Number },
     zero: { type: Boolean },
-    min: { type: Number },
-    max: { type: Number },
     cursor: { type: Number },
     hidden: { type: Array },
-    legend: { type: Boolean },
-    area: { type: Boolean },
     gutter: { type: Number },
     emptyText: { type: String, attribute: 'empty-text' },
     label: { type: String },
@@ -557,24 +545,15 @@ export class UiChart extends UiElement {
     /** @type {number | undefined} window end, epoch ms (auto from the data when not finite) */
     this.to = undefined;
     this.unit = '';
-    /** @type {number | undefined} tooltip decimals (series decimals win) */
-    this.decimals = undefined;
     /** @type {number} sampling interval ms for gap detection; 0 estimates it from the data */
     this.interval = 0;
     this.height = 200;
     /** Always include zero in the y range. */
     this.zero = false;
-    /** @type {number | undefined} fixed y axis minimum */
-    this.min = undefined;
-    /** @type {number | undefined} fixed y axis maximum */
-    this.max = undefined;
     /** @type {number | null} crosshair time (set by the user or by a synchronized sibling) */
     this.cursor = null;
     /** @type {string[]} ids of series switched off in the legend */
     this.hidden = [];
-    this.legend = true;
-    /** Fill the area under the line when one series is shown. */
-    this.area = true;
     /** Minimum width left of the plot for the y labels, CSS pixels (shared by stacked charts). */
     this.gutter = 0;
     this.emptyText = '';
@@ -659,7 +638,7 @@ export class UiChart extends UiElement {
   }
 
   render() {
-    const showLegend = this.legend && (this.series?.length ?? 0) > 1;
+    const showLegend = (this.series?.length ?? 0) > 1;
     const hidden = new Set(this.hidden ?? []);
     const tip = this._tip;
     const empty = !this.#hasData();
@@ -726,7 +705,7 @@ export class UiChart extends UiElement {
   exportLabelWidth(ctx, width, height) {
     const theme = this.#exportTheme();
     ctx.save();
-    const top = this.legend && (this.series?.length ?? 0) > 1 ? this.#paintLegend(ctx, width, theme, false) : 0;
+    const top = (this.series?.length ?? 0) > 1 ? this.#paintLegend(ctx, width, theme, false) : 0;
     const layout = this.#layout(ctx, width, height - top, theme, 2, 0);
     ctx.restore();
     return layout.labelWidth;
@@ -753,7 +732,7 @@ export class UiChart extends UiElement {
     ctx.clip();
     ctx.translate(x, y);
     let top = 0;
-    if (this.legend && (this.series?.length ?? 0) > 1) top = this.#paintLegend(ctx, width, theme);
+    if ((this.series?.length ?? 0) > 1) top = this.#paintLegend(ctx, width, theme);
     ctx.translate(0, top);
     const layout = this.#layout(ctx, width, height - top, theme, 2, gutter);
     this.#paint(ctx, layout, theme);
@@ -777,13 +756,7 @@ export class UiChart extends UiElement {
     return (this.series ?? []).some((s) => {
       const pts = s?.points;
       if (!pts?.length || hidden.has(s.id)) return false;
-      let lo = 0;
-      let hi = pts.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (pts[mid].t < from) lo = mid + 1;
-        else hi = mid;
-      }
+      const lo = bisect(pts, from);
       return lo < pts.length && pts[lo].t <= to;
     });
   }
@@ -947,12 +920,8 @@ export class UiChart extends UiElement {
       lo = Math.min(lo, 0);
       hi = Math.max(hi, 0);
     }
-    if (isNum(this.min)) lo = /** @type {number} */ (this.min);
-    if (isNum(this.max)) hi = /** @type {number} */ (this.max);
     const plotH = Math.max(10, height - top - bottom);
     const y = niceTicks(lo, hi, Math.max(2, Math.min(8, Math.floor(plotH / 34))));
-    if (isNum(this.min)) y.min = /** @type {number} */ (this.min);
-    if (isNum(this.max)) y.max = /** @type {number} */ (this.max);
     y.ticks = y.ticks.filter((v) => v >= y.min - 1e-9 && v <= y.max + 1e-9);
     ctx.font = `${theme.fontSize}px ${theme.font}`;
     const nf = numberFormat(i18n.locale, y.decimals);
@@ -1061,7 +1030,8 @@ export class UiChart extends UiElement {
     ctx.clip();
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    const fill = this.area && L.drawn.filter((d) => d.points.length).length === 1;
+    // Fill the area under the line when one series is shown.
+    const fill = L.drawn.filter((d) => d.points.length).length === 1;
     for (const d of L.drawn) {
       if (!d.points.length) continue;
       const segments = splitSegments(d.points, L.gapMs);
@@ -1223,7 +1193,7 @@ export class UiChart extends UiElement {
         ctx.arc(px, py, 3, 0, Math.PI * 2);
         ctx.fill();
       }
-      const decimals = isNum(d.series.decimals) ? d.series.decimals : isNum(this.decimals) ? this.decimals : L.y.decimals + 1;
+      const decimals = isNum(d.series.decimals) ? d.series.decimals : L.y.decimals + 1;
       const unit = d.series.unit ?? this.unit;
       rows.push({
         color: d.color,

@@ -71,7 +71,8 @@ separate repository. They contain no BMS knowledge and no BMS strings.
 5. The **BmsSession** owns detection, the poll loop, reconnects, the latest snapshot, a short
    history buffer and the settings state. It emits events.
 6. The **AppController** (apps/web) maps session events into an observable store; views subscribe
-   to the slices they need and re-render only when those change.
+   to the slices they need and re-render only when those change (`slice()` of the `AppView` base
+   class in `apps/web/src/views/view.js`).
 7. The **HistoryRecorder** (apps/web) turns snapshots into history records for the Charts view and
    writes them to a series store (see "History and charts" below).
 

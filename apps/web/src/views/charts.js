@@ -1,9 +1,10 @@
 import { html, css, nothing } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
-import { UiElement, define, sharedStyles, StoreController, icon, t, i18n, toast, confirmDialog, downloadFile, toCsv, estimateInterval } from '@ubms/ui';
+import { define, sharedStyles, icon, t, i18n, toast, confirmDialog, downloadFile, toCsv, estimateInterval, bisect } from '@ubms/ui';
 import { UNNAMED_DEVICE, availableSeries, historyGroups, msg } from '@ubms/bms-core';
 import { LIVE_WINDOW_MS, mergeRecords } from '../history/recorder.js';
 import { num } from '../format.js';
+import { AppView } from './view.js';
 
 /**
  * English errors of the history store of the UI kit (packages/ui/src/timeseries.js), which knows
@@ -65,10 +66,7 @@ export const CHART_RANGES = [
 
 /** Value of an <input type="datetime-local"> for epoch ms, in local time. @param {number} ms */
 export function toLocalInput(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return '';
-  const d = new Date(ms);
-  const p = (/** @type {number} */ n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  return Number.isFinite(ms) && ms > 0 ? isoLocal(ms).slice(0, 16) : '';
 }
 
 /** Epoch ms of an <input type="datetime-local"> value (local time); NaN when empty or invalid. @param {string} v */
@@ -102,22 +100,6 @@ const COLORS = {
 
 /** Groups whose y axis always includes zero (signed values). */
 const ZERO_GROUPS = new Set(['current', 'power', 'flow', 'balance']);
-
-/**
- * Index of the first record with t >= time.
- * @param {Array<{ t: number }>} arr sorted
- * @param {number} time
- */
-function lowerBound(arr, time) {
-  let lo = 0;
-  let hi = arr.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (arr[mid].t < time) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
 
 /**
  * Chart points of history series. With `slots` > 0 and more records than four per slot, keeps per
@@ -244,10 +226,9 @@ function rangeLabel(r) {
   }
 }
 
-export class ViewCharts extends UiElement {
+export class ViewCharts extends AppView {
   static properties = {
     rangeError: { state: true },
-    ctrl: { attribute: false },
     selected: { state: true },
     devices: { state: true },
     listed: { state: true },
@@ -307,13 +288,15 @@ export class ViewCharts extends UiElement {
         text-overflow: ellipsis;
         cursor: pointer;
       }
-      .range button[aria-pressed='true'] {
+      .range button[aria-pressed='true'],
+      .mini button[aria-pressed='true'] {
         background: var(--ui-surface);
         color: var(--ui-text);
         box-shadow: var(--ui-shadow);
       }
       .range button:focus-visible,
-      .chips button:focus-visible {
+      .chips button:focus-visible,
+      .mini button:focus-visible {
         outline: 2px solid var(--ui-primary);
         outline-offset: 1px;
       }
@@ -418,15 +401,6 @@ export class ViewCharts extends UiElement {
         white-space: nowrap;
         cursor: pointer;
       }
-      .mini button[aria-pressed='true'] {
-        background: var(--ui-surface);
-        color: var(--ui-text);
-        box-shadow: var(--ui-shadow);
-      }
-      .mini button:focus-visible {
-        outline: 2px solid var(--ui-primary);
-        outline-offset: 1px;
-      }
       .foot {
         display: flex;
         flex-wrap: wrap;
@@ -485,8 +459,6 @@ export class ViewCharts extends UiElement {
 
   constructor() {
     super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
     /** Chosen source id; '' follows the connected device or the newest stored one. */
     this.selected = '';
     /** @type {import('@ubms/ui/timeseries').SeriesKeyInfo[]} */
@@ -516,9 +488,9 @@ export class ViewCharts extends UiElement {
     this.rangeError = '';
   }
 
-  connectedCallback() {
-    super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => ({
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return {
       range: s.prefs.chartRange,
       from: s.prefs.chartFrom,
       to: s.prefs.chartTo,
@@ -531,7 +503,11 @@ export class ViewCharts extends UiElement {
       recError: s.recording?.error ?? null,
       device: s.device,
       deviceInfo: s.info,
-    }));
+    };
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
     this.unsub = this.ctrl.store.subscribe((s, prev) => this.#onStore(s, prev));
     this.timer = setInterval(() => {
       if (this.#isLiveWindow()) this.now = Date.now();
@@ -792,7 +768,7 @@ export class ViewCharts extends UiElement {
           records = live && live.id === first.id ? mergeRecords(stored, live.tail) : stored;
         } else {
           const tail = first?.tail ?? [];
-          records = range.ms ? tail.slice(lowerBound(tail, Date.now() - Math.min(range.ms, LIVE_WINDOW_MS))) : tail.slice();
+          records = range.ms ? tail.slice(bisect(tail, Date.now() - Math.min(range.ms, LIVE_WINDOW_MS))) : tail.slice();
         }
         const live = this.ctrl.recorder.live;
         liveId = live?.id ?? 0;
@@ -899,8 +875,8 @@ export class ViewCharts extends UiElement {
     const d = this.data;
     if (!d) return { lo: 0, hi: 0 };
     const { from, to } = this.#window();
-    const lo = Number.isFinite(from) ? lowerBound(d.records, from) : 0;
-    const hi = Number.isFinite(to) ? lowerBound(d.records, to + 1) : d.records.length;
+    const lo = Number.isFinite(from) ? bisect(d.records, from) : 0;
+    const hi = Number.isFinite(to) ? bisect(d.records, to + 1) : d.records.length;
     return { lo, hi: Math.max(lo, hi) };
   }
 
@@ -1034,7 +1010,7 @@ export class ViewCharts extends UiElement {
     const mode = this.sc.value.cells === 'all' ? 'all' : 'summary';
     // Keyed by group: each card keeps its own chart element (and the series hidden in its legend)
     // when other cards come and go.
-    return html`<div class="stack" @chart-cursor=${this.#onCursor} @chart-gutter=${this.#onGutter}>
+    return html`<div class="stack" @chart-cursor=${this.#onCursor} @chart-gutter=${this.#updateGutter}>
       ${repeat(cards, (c) => c.group, (c) => {
         const latest = c.series.length === 1 && src.kind === 'live' ? c.series[0].points.at(-1) : undefined;
         return html`<section class="card chart">
@@ -1112,13 +1088,11 @@ export class ViewCharts extends UiElement {
   };
 
   /** A chart's y labels need another width: share the widest with every card. */
-  #onGutter = () => this.#updateGutter();
-
-  #updateGutter() {
+  #updateGutter = () => {
     const charts = /** @type {any[]} */ ([...(this.renderRoot?.querySelectorAll('ui-chart') ?? [])]);
     const gutter = charts.reduce((max, c) => Math.max(max, Number(c.labelWidth?.()) || 0), 0);
     if (gutter !== this.gutter) this.gutter = gutter;
-  }
+  };
 
   /** @param {Map<string, unknown>} changed */
   updated(changed) {

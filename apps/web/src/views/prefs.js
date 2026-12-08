@@ -1,10 +1,9 @@
 import { html, css, nothing } from 'lit';
-import { UiElement, define, sharedStyles, StoreController, icon, t, i18n, confirmDialog } from '@ubms/ui';
+import { define, sharedStyles, icon, t, i18n, confirmDialog } from '@ubms/ui';
 import { LANGUAGES, TEXT_SCALES, HISTORY_INTERVALS, HISTORY_RETENTION_DAYS } from '../controller.js';
+import { AppView } from './view.js';
 
-export class ViewPrefs extends UiElement {
-  static properties = { ctrl: { attribute: false } };
-
+export class ViewPrefs extends AppView {
   static styles = [
     sharedStyles,
     css`
@@ -70,22 +69,19 @@ export class ViewPrefs extends UiElement {
     `,
   ];
 
-  constructor() {
-    super();
-    /** @type {import('../controller.js').AppController} */
-    this.ctrl = /** @type {any} */ (null);
+  /** @param {import('../controller.js').AppState} s */
+  slice(s) {
+    return { prefs: s.prefs, info: s.historyInfo };
   }
 
   connectedCallback() {
     super.connectedCallback();
-    this.sc = new StoreController(this, this.ctrl.store, (s) => s.prefs);
-    this.hc = new StoreController(this, this.ctrl.store, (s) => ({ info: s.historyInfo }));
     if (!this.ctrl.state.historyInfo) this.ctrl.refreshHistoryInfo();
   }
 
   /** Where the chart history is kept, as shown under "Storage location". */
   #historyPlace() {
-    const info = this.hc.value.info;
+    const info = this.sc.value.info;
     if (!info) return '';
     if (info.kind === 'file') return `${info.dir ?? ''} (${info.portable ? t('Portable') : t('User profile')})`;
     if (info.kind === 'indexeddb') return t('Browser storage on this device');
@@ -93,8 +89,7 @@ export class ViewPrefs extends UiElement {
   }
 
   render() {
-    const p = this.sc.value;
-    const info = this.hc.value.info;
+    const { prefs: p, info } = this.sc.value;
     const set = (/** @type {any} */ k, /** @type {any} */ v) => this.ctrl.setPref(k, v);
     return html`
       <div class="section-title">${t('Appearance')}</div>

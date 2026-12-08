@@ -1,6 +1,6 @@
 import { html, css, svg, nothing } from 'lit';
 import { UiElement, define } from '../element.js';
-import { sharedStyles } from '../theme.js';
+import { sharedStyles, boxSizing } from '../theme.js';
 import { icon } from '../icons.js';
 
 /** Metric tile: label, big value with unit, optional hint line and tone. */
@@ -121,15 +121,10 @@ export class UiRing extends UiElement {
     size: { type: Number },
     thickness: { type: Number },
     tone: { type: String },
-    indeterminate: { type: Boolean },
   };
 
   static styles = css`
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
+    ${boxSizing}
     :host {
       display: inline-block;
       position: relative;
@@ -160,7 +155,6 @@ export class UiRing extends UiElement {
     this.size = 168;
     this.thickness = 14;
     this.tone = '';
-    this.indeterminate = false;
   }
 
   render() {
@@ -201,11 +195,7 @@ export class UiSparkline extends UiElement {
   };
 
   static styles = css`
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
+    ${boxSizing}
     :host {
       display: block;
     }
@@ -290,11 +280,7 @@ export class UiSwitch extends UiElement {
   };
 
   static styles = css`
-    *,
-    *::before,
-    *::after {
-      box-sizing: border-box;
-    }
+    ${boxSizing}
     :host {
       display: inline-flex;
       vertical-align: middle;

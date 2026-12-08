@@ -1,5 +1,6 @@
 import { field, buildSchema, relation, msg } from '@ubms/bms-core';
 import { r } from '../common/util.js';
+import { allOf, packWarning } from '../common/validators.js';
 import { AFE, CONTROL, FUNC_UNIT_BIT, REGISTERS, VARIANT, dateFromRaw, isModulePassword, parseMac, formatMac, scaledValue, shuntFromRaw, tempFromRaw, tempToRaw } from './protocol.js';
 
 /**
@@ -100,17 +101,6 @@ function allNtcOff(values) {
   return bits.length > 0 && bits.every((v) => !v) ? msg('Every temperature sensor is disabled: charge and discharge temperature protection is off') : null;
 }
 
-/** @param {...((values: Record<string, any>) => string | null)} checks */
-function all(...checks) {
-  return (/** @type {Record<string, any>} */ values) => {
-    for (const c of checks) {
-      const e = c(values);
-      if (e) return e;
-    }
-    return null;
-  };
-}
-
 const CELL_V = { min: 1, max: 5, step: 0.001, decimals: 3 };
 const PACK_V = { min: 1, max: 655.35, step: 0.01, decimals: 2 };
 const TEMP = { min: -40, max: 120, step: 0.1, decimals: 1 };
@@ -136,22 +126,6 @@ function socTableWarning(values) {
   const points = SOC_TABLE_IDS.map((id) => values[id]).filter((v) => Number.isFinite(v));
   for (let i = 1; i < points.length; i++) if (points[i] <= points[i - 1]) return msg('The SOC voltage table should rise from 0 % to 100 %');
   return null;
-}
-
-/**
- * Pack limit against cell limit times cell count (spec 7.7): warn when they differ by more than
- * one cell step.
- * @param {string} packId
- * @param {string} cellId
- */
-function packWarning(packId, cellId) {
-  return (/** @type {Record<string, any>} */ values) => {
-    const pack = values[packId];
-    const cell = values[cellId];
-    const n = values['system.cell_count'];
-    if (![pack, cell, n].every(Number.isFinite) || n < 1) return null;
-    return Math.abs(pack - cell * n) > cell ? msg('The pack limit does not match the cell limit times the cell count') : null;
-  };
 }
 
 /**
@@ -209,11 +183,11 @@ export function buildJbdSchema({ unit100 = false, missing = new Set(), ble = fal
   // Cell voltage (spec 7.2: 0x24..0x27, 0x3D, 0x36, 0x37)
   reg('cell.ovp', 0x24, {
     ...CELL_V,
-    validate: all(relation('cell.ovp', '>', 'cell.ovpr', HIGH_ABOVE_RECOVERY), relation('cell.ovp', '>', 'cell.uvp', UV_BELOW_OV), relation('cell.ovp', '>', 'balance.start_voltage', OVP_ABOVE_BALANCE)),
+    validate: allOf(relation('cell.ovp', '>', 'cell.ovpr', HIGH_ABOVE_RECOVERY), relation('cell.ovp', '>', 'cell.uvp', UV_BELOW_OV), relation('cell.ovp', '>', 'balance.start_voltage', OVP_ABOVE_BALANCE)),
   });
   reg('cell.ovpr', 0x25, { ...CELL_V, validate: relation('cell.ovpr', '<', 'cell.ovp', RECOVERY_BELOW_HIGH) });
   pair('cell.ovp_delay', 0x3d, 1, pairRo);
-  reg('cell.uvp', 0x26, { ...CELL_V, validate: all(relation('cell.uvp', '<', 'cell.uvpr', LOW_BELOW_RECOVERY), relation('cell.uvp', '<', 'cell.ovp', UV_BELOW_OV)) });
+  reg('cell.uvp', 0x26, { ...CELL_V, validate: allOf(relation('cell.uvp', '<', 'cell.uvpr', LOW_BELOW_RECOVERY), relation('cell.uvp', '<', 'cell.ovp', UV_BELOW_OV)) });
   reg('cell.uvpr', 0x27, { ...CELL_V, validate: relation('cell.uvpr', '>', 'cell.uvp', RECOVERY_ABOVE_LOW) });
   pair('cell.uvp_delay', 0x3d, 0, pairRo);
   reg('jbd.cell_ovp_hw', 0x36, {
@@ -238,10 +212,10 @@ export function buildJbdSchema({ unit100 = false, missing = new Set(), ble = fal
   });
 
   // Pack voltage (0x20..0x23, 0x3C)
-  reg('pack.ovp', 0x20, { ...PACK_V, validate: all(relation('pack.ovp', '>', 'pack.ovpr', HIGH_ABOVE_RECOVERY), relation('pack.ovp', '>', 'pack.uvp', UV_BELOW_OV)), warn: packWarning('pack.ovp', 'cell.ovp') });
+  reg('pack.ovp', 0x20, { ...PACK_V, validate: allOf(relation('pack.ovp', '>', 'pack.ovpr', HIGH_ABOVE_RECOVERY), relation('pack.ovp', '>', 'pack.uvp', UV_BELOW_OV)), warn: packWarning('pack.ovp', 'cell.ovp') });
   reg('pack.ovpr', 0x21, { ...PACK_V, validate: relation('pack.ovpr', '<', 'pack.ovp', RECOVERY_BELOW_HIGH) });
   pair('jbd.pack_ovp_delay', 0x3c, 1, { label: msg('Pack overvoltage delay'), group: 'pack_voltage', ...pairRo });
-  reg('pack.uvp', 0x22, { ...PACK_V, validate: all(relation('pack.uvp', '<', 'pack.uvpr', LOW_BELOW_RECOVERY), relation('pack.uvp', '<', 'pack.ovp', UV_BELOW_OV)), warn: packWarning('pack.uvp', 'cell.uvp') });
+  reg('pack.uvp', 0x22, { ...PACK_V, validate: allOf(relation('pack.uvp', '<', 'pack.uvpr', LOW_BELOW_RECOVERY), relation('pack.uvp', '<', 'pack.ovp', UV_BELOW_OV)), warn: packWarning('pack.uvp', 'cell.uvp') });
   reg('pack.uvpr', 0x23, { ...PACK_V, validate: relation('pack.uvpr', '>', 'pack.uvp', RECOVERY_ABOVE_LOW) });
   pair('jbd.pack_uvp_delay', 0x3c, 0, { label: msg('Pack undervoltage delay'), group: 'pack_voltage', ...pairRo });
 
@@ -261,16 +235,16 @@ export function buildJbdSchema({ unit100 = false, missing = new Set(), ble = fal
   add(field('scp.recovery', { readOnly: true, advanced: true, description: msg('Byte 1 of register 0x39. Shown only, because the other byte holds front end delays whose encoding is chip dependent.'), meta: { kind: 'afe', register: 0x39, part: 'scpRecoveryS' } }));
 
   // Temperature (0x18..0x1F, 0x3A, 0x3B)
-  reg('charge.otp', 0x18, { ...TEMP, validate: all(relation('charge.otp', '>', 'charge.otpr', HIGH_ABOVE_RECOVERY), relation('charge.otp', '>', 'charge.utp', UT_BELOW_OT)) });
+  reg('charge.otp', 0x18, { ...TEMP, validate: allOf(relation('charge.otp', '>', 'charge.otpr', HIGH_ABOVE_RECOVERY), relation('charge.otp', '>', 'charge.utp', UT_BELOW_OT)) });
   reg('charge.otpr', 0x19, { ...TEMP, validate: relation('charge.otpr', '<', 'charge.otp', RECOVERY_BELOW_HIGH) });
   pair('jbd.charge_otp_delay', 0x3a, 1, { label: msg('Charge overtemperature delay'), group: 'temperature', ...pairRo });
-  reg('charge.utp', 0x1a, { ...TEMP, validate: all(relation('charge.utp', '<', 'charge.utpr', LOW_BELOW_RECOVERY), relation('charge.utp', '<', 'charge.otp', UT_BELOW_OT)) });
+  reg('charge.utp', 0x1a, { ...TEMP, validate: allOf(relation('charge.utp', '<', 'charge.utpr', LOW_BELOW_RECOVERY), relation('charge.utp', '<', 'charge.otp', UT_BELOW_OT)) });
   reg('charge.utpr', 0x1b, { ...TEMP, validate: relation('charge.utpr', '>', 'charge.utp', RECOVERY_ABOVE_LOW) });
   pair('jbd.charge_utp_delay', 0x3a, 0, { label: msg('Charge undertemperature delay'), group: 'temperature', ...pairRo });
-  reg('discharge.otp', 0x1c, { ...TEMP, validate: all(relation('discharge.otp', '>', 'discharge.otpr', HIGH_ABOVE_RECOVERY), relation('discharge.otp', '>', 'discharge.utp', UT_BELOW_OT)) });
+  reg('discharge.otp', 0x1c, { ...TEMP, validate: allOf(relation('discharge.otp', '>', 'discharge.otpr', HIGH_ABOVE_RECOVERY), relation('discharge.otp', '>', 'discharge.utp', UT_BELOW_OT)) });
   reg('discharge.otpr', 0x1d, { ...TEMP, validate: relation('discharge.otpr', '<', 'discharge.otp', RECOVERY_BELOW_HIGH) });
   pair('jbd.discharge_otp_delay', 0x3b, 1, { label: msg('Discharge overtemperature delay'), group: 'temperature', ...pairRo });
-  reg('discharge.utp', 0x1e, { ...TEMP, validate: all(relation('discharge.utp', '<', 'discharge.utpr', LOW_BELOW_RECOVERY), relation('discharge.utp', '<', 'discharge.otp', UT_BELOW_OT)) });
+  reg('discharge.utp', 0x1e, { ...TEMP, validate: allOf(relation('discharge.utp', '<', 'discharge.utpr', LOW_BELOW_RECOVERY), relation('discharge.utp', '<', 'discharge.otp', UT_BELOW_OT)) });
   reg('discharge.utpr', 0x1f, { ...TEMP, validate: relation('discharge.utpr', '>', 'discharge.utp', RECOVERY_ABOVE_LOW) });
   pair('jbd.discharge_utp_delay', 0x3b, 0, { label: msg('Discharge undertemperature delay'), group: 'temperature', ...pairRo });
 
@@ -352,8 +326,8 @@ const NTC_LABELS = [
   msg('Temperature sensor 8 enabled'),
 ];
 
-/** @param {Uint8Array} d */
-const word = (d) => ((d[0] << 8) | d[1]) >>> 0;
+/** Value of two register data bytes, big endian. @param {Uint8Array} d */
+export const word = (d) => ((d[0] << 8) | d[1]) >>> 0;
 
 /**
  * Engineering value of a field from the register data read in factory mode.
@@ -460,9 +434,6 @@ export function encodeFieldValue(f, value, current, { unit100 = false } = {}) {
   if (m.kind === 'bit') return value ? (old | (1 << m.bit)) >>> 0 : old & ~(1 << m.bit) & 0xffff;
   throw new RangeError('not a writable register field');
 }
-
-/** Values kept in the target options, as shown in the settings (passwords are never shown). */
-export const LOCAL_OPTIONS = Object.freeze({ password: 'jbd.module_password', address: 'jbd.module_address', bmsPassword: 'jbd.bms_password' });
 
 /**
  * Check and normalise a value typed for a local field. Throws an Error with an English message.

@@ -1,12 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { ProtocolLog, createLinkPair, fromHex, hex, concat } from '@ubms/transport';
+import { ProtocolLog, createLinkPair, fromHex, hex, concat, u16be } from '@ubms/transport';
 import { BmsSession, DriverRegistry, SETTING_GROUPS, fieldMap, validateAll } from '@ubms/bms-core';
+import { asciiField } from '../src/common/util.js';
+import {
+  encodeException,
+  encodeReadRequest,
+  encodeReadResponse,
+  encodeWriteMultiple,
+  encodeWriteSingle,
+  modbusCrcOk,
+  modbusRegisters,
+} from '../src/common/modbus.js';
 import {
   CMD,
   HOST,
-  asciiField,
   assembleCells,
   assembleTemperatures,
   assembleText,
@@ -21,17 +29,11 @@ import {
   encodeClassic,
   encodeClassicRead,
   encodeClassicWrite,
-  encodeModbusRead,
-  encodeModbusReadResponse,
-  encodeModbusWrite,
-  encodeModbusWriteMulti,
   encodeMosfet,
   encodeReset,
   encodeSetSoc,
   failureAlarms,
-  modbusCrcOk,
   modbusData,
-  modbusRegisters,
   p81Alarms,
   parseClassic,
   parseD2Password,
@@ -40,14 +42,15 @@ import {
   parseModbusResponse,
   parseP81Realtime2,
   validateClassic,
-  withCrc,
 } from '../src/daly/protocol.js';
 import { D2_SETTING_BLOCKS, buildClassicSchema, buildD2Schema, buildP81Schema, decodeClassicSettings, decodeRegisterSettings, setGroupValue } from '../src/daly/settings.js';
 import { dalyDrivers, createDalySimulator, createDalyModbusSimulator, CurrentSign, d2Snapshot } from '../src/daly/index.js';
 import { drivers } from '../src/index.js';
+import { loadVectors, vectorLookup, waitFor } from './helpers.js';
 
 /** @type {Array<{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, expected?: Record<string, any> }>} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/daly.json', import.meta.url), 'utf8'));
+const vectors = loadVectors('daly');
+const vector = vectorLookup(vectors);
 
 const EM_DASH = String.fromCharCode(0x2014);
 
@@ -189,7 +192,7 @@ test('vectors: the frame with a wrong CRC is rejected by the assembler', () => {
   asm.push(fromHex(bad[0].hex));
   assert.equal(frames.length, 0);
   // The correct echo that followed (snoop record 251) is accepted.
-  asm.push(encodeModbusWrite(0xd2, 0x00cf, 1));
+  asm.push(encodeWriteSingle(0xd2, 0x00cf, 1));
   assert.equal(frames.length, 1);
   assert.equal(hex(frames[0]), 'D20600CF00016B96');
 });
@@ -236,8 +239,8 @@ test('vectors: Modbus requests equal the encoder output', () => {
   for (const v of vectors.filter((x) => x.variant === 'DALY_MODBUS' && x.direction === 'tx')) {
     const e = /** @type {Record<string, any>} */ (v.expected);
     let out;
-    if (e.function === 3) out = encodeModbusRead(e.address, e.start, e.count);
-    else if (e.function === 6) out = encodeModbusWrite(e.address, e.register, e.value);
+    if (e.function === 3) out = encodeReadRequest(e.address, 3, e.start, e.count);
+    else if (e.function === 6) out = encodeWriteSingle(e.address, e.register, e.value);
     else {
       let values = e.values;
       if (e.rtc) {
@@ -246,7 +249,8 @@ test('vectors: Modbus requests equal the encoder output', () => {
         const [h, mi, s] = t.split(':').map(Number);
         values = [((y - 2000) << 8) | mo, (da << 8) | h, (mi << 8) | s];
       }
-      out = encodeModbusWriteMulti(e.address, e.register, values);
+      // Daly 0x10 requests carry no byte count (spec 3.2).
+      out = encodeWriteMultiple(e.address, e.register, values, { byteCount: false });
     }
     assert.equal(hex(out), v.hex, v.id);
     checked++;
@@ -258,7 +262,7 @@ test('settings decoding of captured classic groups', () => {
   const schema = buildClassicSchema();
   const groups = new Map();
   for (const id of ['classic-rx-50-forum', 'classic-rx-59-forum', 'classic-rx-5b-forum', 'classic-rx-5c-forum', 'classic-rx-5e-forum', 'classic-rx-53-forum', 'classic-rx-51-forum']) {
-    const f = fromHex(/** @type {any} */ (vectors.find((v) => v.id === id)).hex);
+    const f = fromHex(vector(id).hex);
     groups.set(f[2], f.slice(4, 12));
   }
   const values = decodeClassicSettings(schema, groups);
@@ -303,9 +307,9 @@ test('Modbus assembler: several replies per notification, fragments, byte count 
   const frames = [];
   let expected;
   const asm = createModbusAssembler({ onFrame: (f) => frames.push(f), addresses: [0xd2, 0x51], expectedByteCount: () => expected });
-  const status = fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-status62-8s')).hex);
-  const pwd = fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-password')).hex);
-  const echo = encodeModbusWrite(0xd2, 0x00a5, 1);
+  const status = fromHex(vector('d2-rx-status62-8s').hex);
+  const pwd = fromHex(vector('d2-rx-password').hex);
+  const echo = encodeWriteSingle(0xd2, 0x00a5, 1);
   // Three replies in one notification (snoop records 209 and 212).
   asm.push(concat(pwd, echo, pwd));
   assert.deepEqual(frames.map((f) => f.length), [11, 8, 11]);
@@ -324,15 +328,15 @@ test('Modbus assembler: several replies per notification, fragments, byte count 
   // 0x81 map replies come from 0x51; exception answers are 5 bytes.
   expected = undefined;
   frames.length = 0;
-  asm.push(fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'p81-rx-00cf-ess')).hex));
-  asm.push(withCrc([0x51, 0x83, 0x02]));
+  asm.push(fromHex(vector('p81-rx-00cf-ess').hex));
+  asm.push(encodeException(0x51, 0x03, 0x02));
   assert.deepEqual(
     frames.map((f) => f.length),
     [7, 5],
   );
   assert.equal(parseModbusResponse(frames[1]).exceptionCode, 2);
   // A read response encoded by the simulator side parses back.
-  assert.deepEqual(modbusRegisters(encodeModbusReadResponse(0xd2, [1, 0xffff])), [1, 0xffff]);
+  assert.deepEqual(modbusRegisters(encodeReadResponse(0xd2, 0x03, [1, 0xffff])), [1, 0xffff]);
 
   // Device side: 0x10 without byte count (vendor example and snoop).
   const requests = [];
@@ -356,7 +360,7 @@ test('multi-frame helpers: cells, temperatures, text, balancing', () => {
 });
 
 test('P81 alarm codes and D2 fault bytes', () => {
-  const rt2 = parseP81Realtime2(fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'p81-rx-rt2-aiobmsble')).hex));
+  const rt2 = parseP81Realtime2(fromHex(vector('p81-rx-rt2-aiobmsble').hex));
   assert.deepEqual(
     p81Alarms(rt2.type2Bytes).map((a) => [a.id, a.severity]),
     [
@@ -365,7 +369,7 @@ test('P81 alarm codes and D2 fault bytes', () => {
     ],
   );
   // The ESS pack sets code 6 bit 7 (parallel communication, meaning unverified): not reported.
-  const ess = parseP81Realtime2(fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'p81-rx-rt2-ess')).hex));
+  const ess = parseP81Realtime2(fromHex(vector('p81-rx-rt2-ess').hex));
   assert.deepEqual(p81Alarms(ess.type2Bytes), []);
   // Level 1 and level 2 of the same alarm collapse into the more severe one.
   assert.deepEqual(
@@ -387,7 +391,7 @@ test('P81 alarm codes and D2 fault bytes', () => {
   ];
   for (const [raw, ids] of byte6) {
     regs[0x3d] = raw;
-    const st = parseD2Status(encodeModbusReadResponse(0xd2, regs));
+    const st = parseD2Status(encodeReadResponse(0xd2, 0x03, regs));
     assert.deepEqual(
       failureAlarms(st.faultBytes).map((a) => a.id),
       ids,
@@ -399,8 +403,8 @@ test('P81 alarm codes and D2 fault bytes', () => {
 test('protocol log descriptions', () => {
   assert.match(describe(encodeClassicRead(HOST.BLUETOOTH, CMD.CELLS))?.name ?? '', /Cell voltages \(0x95\) request/);
   assert.match(describe(fromHex('A5401908103610040AF00BB81D'))?.name ?? '', /Write cell voltage thresholds/);
-  assert.match(describe(encodeModbusRead(0xd2, 0x80, 41), { direction: 'tx' })?.name ?? '', /D2 read settings/);
-  const status = fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-status62-8s')).hex);
+  assert.match(describe(encodeReadRequest(0xd2, 0x03, 0x80, 41), { direction: 'tx' })?.name ?? '', /D2 read settings/);
+  const status = fromHex(vector('d2-rx-status62-8s').hex);
   const d = describe(status, { start: 0 });
   assert.match(d?.name ?? '', /D2 status \(62 registers\)/);
   assert.equal(d?.decode?.().cellCount, 8);
@@ -794,12 +798,12 @@ test('session: Modbus 0x81 map (probe falls back from D2)', async () => {
 });
 
 test('D2 snapshot from captured frames', () => {
-  const st = parseD2Status(fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-status62-4s-charging-uart')).hex));
+  const st = parseD2Status(fromHex(vector('d2-rx-status62-4s-charging-uart').hex));
   const s = d2Snapshot(st, { current: new CurrentSign(false).apply(st.current, st.chargeDischargeState).current });
   assert.equal(s.current, 6.5);
   assert.equal(s.power, 84);
   assert.equal(s.cells?.length, 4);
-  const blue = parseD2Status(fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-status80-blue-series')).hex));
+  const blue = parseD2Status(fromHex(vector('d2-rx-status80-blue-series').hex));
   const b = d2Snapshot(blue, { current: blue.current });
   assert.equal(b.current, -3.1);
   assert.equal(b.power, -162);
@@ -829,12 +833,12 @@ test('D2 schema: sleep delay limits, no password field, cell counts of the board
 });
 
 test('log decoder masks the parameter password of D2 and 0x81 frames', () => {
-  const d2 = fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-password')).hex);
+  const d2 = fromHex(vector('d2-rx-password').hex);
   const o = /** @type {any} */ (decodeModbusResponse(d2, 0x00c9));
   assert.equal(o.password, '******');
   assert.deepEqual(o.registers, [0x2a2a, 0x2a2a, 0x2a2a]);
   assert.equal(parseD2Password(d2).password, '123456', 'the protocol parser still reads it');
-  const p81 = fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'p81-rx-settings1-ess')).hex);
+  const p81 = fromHex(vector('p81-rx-settings1-ess').hex);
   const s = /** @type {any} */ (decodeModbusResponse(p81, 0x0100));
   assert.equal(s.password, '******');
   assert.deepEqual(s.registers.slice(0x26, 0x29), [0x2a2a, 0x2a2a, 0x2a2a]);
@@ -843,7 +847,7 @@ test('log decoder masks the parameter password of D2 and 0x81 frames', () => {
 });
 
 test('D2 snapshot: balancer state 2 (active balancing) counts as balancing', () => {
-  const st = parseD2Status(fromHex(/** @type {any} */ (vectors.find((v) => v.id === 'd2-rx-status62-4s-charging-uart')).hex));
+  const st = parseD2Status(fromHex(vector('d2-rx-status62-4s-charging-uart').hex));
   for (const [state, active] of [[0, false], [1, true], [2, true]]) {
     assert.equal(d2Snapshot({ ...st, balancerState: state }, { current: 0 }).balancingActive, active, `state ${state}`);
   }
@@ -864,7 +868,7 @@ test('session: lost D2 MOSFET block replies pause the read instead of dropping i
     return write(bytes, meta);
   };
   const sim = createDalyModbusSimulator(device, { tickMs: 0 });
-  const mosReads = () => sim.received.filter((f) => f[1] === 0x03 && u16(f, 2) === 0x003e).length;
+  const mosReads = () => sim.received.filter((f) => f[1] === 0x03 && u16be(f, 2) === 0x003e).length;
   const mosTemp = () => session.snapshot?.temperatures?.find((t) => t.id === 'mos')?.value;
   try {
     await session.connect({ kind: 'link', link: host, selection: 'daly-modbus' });
@@ -920,18 +924,13 @@ test('session: settings of a silent Daly BMS give up early with the asleep messa
       const n = sim.received.length;
       const settings = await session.loadSettings();
       assert.match(String(settings.error), /asleep or out of range/);
-      assert.deepEqual([...new Set(sim.received.slice(n).map((f) => u16(f, 2)))], [0x0080, 0x0000]);
+      assert.deepEqual([...new Set(sim.received.slice(n).map((f) => u16be(f, 2)))], [0x0080, 0x0000]);
     } finally {
       await session.disconnect();
       sim.stop();
     }
   }
 });
-
-/** @param {Uint8Array} b @param {number} at */
-function u16(b, at) {
-  return (b[at] << 8) | b[at + 1];
-}
 
 /**
  * Wait until no request arrived for 500 ms.
@@ -942,17 +941,4 @@ async function quiet(received) {
     n = received.length;
     await new Promise((r) => setTimeout(r, 500));
   }
-}
-
-/**
- * @param {() => any} fn
- * @param {number} [timeout]
- */
-async function waitFor(fn, timeout = 5000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (fn()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('condition not met in time');
 }

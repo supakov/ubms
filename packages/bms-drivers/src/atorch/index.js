@@ -18,10 +18,7 @@ export const atorchDrivers = [atorchDefinition];
 
 export {
   atorchDefinition,
-  AtorchDriver,
-  ATORCH_VENDOR,
   NAME_PATTERN,
-  NAME_PREFIXES,
   formatDuration,
   isAtorchName,
   isLoadName,

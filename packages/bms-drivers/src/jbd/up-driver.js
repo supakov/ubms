@@ -1,5 +1,9 @@
-import { ALARMS, BaseDriver, alarm, msg } from '@ubms/bms-core';
-import { FrameChannel, sleep } from '@ubms/transport';
+import { ALARMS, alarm, msg } from '@ubms/bms-core';
+import { FrameChannel } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { serialProfile } from '../common/links.js';
+import { errorText, waitUntil } from '../common/util.js';
 import { JBD_VENDOR } from './driver.js';
 import { VARIANT } from './protocol.js';
 import { UP_DEFAULT_ADDRESS, UP_MAX_ADDRESS, createUpAssembler, describeUp, encodeUpStatusRequest, parseUpFrame, upStatusProblem } from './up.js';
@@ -22,11 +26,8 @@ const UP_TIMEOUT_MS = 1000;
 /** Pause between requests on the shared bus (not documented). */
 const UP_GAP_MS = 50;
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-
-/** Labels of the temperature probes (literal for the translation checker). */
-const TEMP_LABELS = [msg('Temperature 1'), msg('Temperature 2'), msg('Temperature 3'), msg('Temperature 4'), msg('Temperature 5'), msg('Temperature 6'), msg('Temperature 7'), msg('Temperature 8')];
+/** Labels of the temperature probes; further probes are named T9, T10 and so on. */
+const PROBE_LABELS = TEMP_LABELS.slice(0, 8);
 
 /**
  * Protection bits of status offset 24 per [SY] (spec 9.9, unverified: zero in every capture).
@@ -151,7 +152,7 @@ export function upSnapshot(st) {
     temperatures: [
       { id: 'mos', label: msg('MOSFET'), value: st.mosTemperature, kind: /** @type {const} */ ('mos') },
       { id: 'ambient', label: msg('Ambient'), value: st.ambientTemperature, kind: /** @type {const} */ ('ambient') },
-      ...st.temperatures.map((/** @type {number} */ value, /** @type {number} */ i) => ({ id: `t${i + 1}`, label: TEMP_LABELS[i] ?? `T${i + 1}`, value, kind: /** @type {const} */ ('cell') })),
+      ...st.temperatures.map((/** @type {number} */ value, /** @type {number} */ i) => ({ id: `t${i + 1}`, label: PROBE_LABELS[i] ?? `T${i + 1}`, value, kind: /** @type {const} */ ('cell') })),
     ],
     switches: {
       discharge: (st.mosStatus & 1) !== 0,
@@ -179,7 +180,7 @@ export function upSnapshot(st) {
  * @param {number} address
  * @returns {DeviceInfo}
  */
-export function upInfo(st, address) {
+function upInfo(st, address) {
   /** @type {DeviceInfo} */
   const info = { vendor: JBD_VENDOR, protocol: VARIANT.UP, extra: { address: { label: msg('Device address'), value: address, decimals: 0 } } };
   if (st.model) info.model = st.model;
@@ -187,7 +188,7 @@ export function upInfo(st, address) {
   return info;
 }
 
-export class JbdUpDriver extends BaseDriver {
+export class JbdUpDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -213,8 +214,7 @@ export class JbdUpDriver extends BaseDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async #readStatus({ timeout = UP_TIMEOUT_MS, retries = 1 } = {}) {
-    const idle = Date.now() - this.lastIoAt;
-    if (idle < UP_GAP_MS) await sleep(UP_GAP_MS - idle);
+    await waitUntil(this.lastIoAt + UP_GAP_MS);
     const req = encodeUpStatusRequest(this.address);
     const d = describeUp(req);
     let f;
@@ -225,7 +225,7 @@ export class JbdUpDriver extends BaseDriver {
     }
     const problem = upStatusProblem(f, this.address);
     if (problem) {
-      this.log?.warn(`JBD UP status ignored: ${problem}`, { source: this.definition.id });
+      this.logWarn(`JBD UP status ignored: ${problem}`);
       const err = new Error(msg('The BMS sent implausible data'));
       /** @type {any} */ (err).code = 'IMPLAUSIBLE';
       throw err;
@@ -246,13 +246,13 @@ export class JbdUpDriver extends BaseDriver {
       st = await this.channel.exclusive(() => this.#readStatus({ timeout: UP_TIMEOUT_MS, retries: 1 }));
     } catch (err) {
       const code = /** @type {any} */ (err)?.code;
-      if (code !== 'TIMEOUT' && code !== 'IMPLAUSIBLE') this.log?.warn(errorText(err), { source: this.definition.id });
+      if (code !== 'TIMEOUT' && code !== 'IMPLAUSIBLE') this.logWarn(errorText(err));
       return null;
     }
     this.setVariant(VARIANT.UP);
     const info = upInfo(st, this.address);
     this.publishInfo(info);
-    this.log?.event(`JBD UP pack at address ${this.address}: ${st.cellCount} cells`, { source: this.definition.id });
+    this.logEvent(`JBD UP pack at address ${this.address}: ${st.cellCount} cells`);
     return { variant: VARIANT.UP, confidence: 1, info };
   }
 
@@ -263,11 +263,6 @@ export class JbdUpDriver extends BaseDriver {
 
   async readInfo() {
     return this.status ? this.publishInfo(upInfo(this.status, this.address)) : this.lastInfo;
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
@@ -282,7 +277,7 @@ export const jbdUpRs485Definition = {
   description: msg('JBD UP series rack BMS (UP16S020, UP16S015, ECO-WORTHY 48 V racks) on RS485: read only live data of one pack address. Settings are not supported.'),
   links: {
     serial: {
-      profiles: [{ id: 'jbd-up-9600', label: 'RS485 9600 8N1', baudRate: 9600, dataBits: /** @type {const} */ (8), stopBits: /** @type {const} */ (1), parity: /** @type {const} */ ('none') }],
+      profiles: [serialProfile('jbd-up-9600', 'RS485 9600 8N1', 9600)],
       note: msg('RS485 port of the rack battery at 9600 baud. Address 1 is the master, which also reports the other packs; set the address of the pack to read.'),
     },
   },

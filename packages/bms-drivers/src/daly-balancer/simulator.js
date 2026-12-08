@@ -1,5 +1,6 @@
 import { SimBattery } from '../common/sim-battery.js';
-import { every, r } from '../common/util.js';
+import { extremes, replier, serve } from '../common/sim.js';
+import { r } from '../common/util.js';
 import {
   BLOCK,
   CURRENT_ZERO,
@@ -120,12 +121,7 @@ export function createDalyBalancerSimulator(link, opts = {}) {
   const step = (dt) => {
     sim.step(dt);
     const v = sim.cellVoltages();
-    let min = 0;
-    let max = 0;
-    v.forEach((x, i) => {
-      if (x < v[min]) min = i;
-      if (x > v[max]) max = i;
-    });
+    const { minIndex: min, maxIndex: max } = extremes(v);
     state.minIndex = min;
     state.maxIndex = max;
     const start = regs[REG.START_VOLTAGE] / 1000;
@@ -186,16 +182,7 @@ export function createDalyBalancerSimulator(link, opts = {}) {
     put(REG.BOARD_TEMP, 0);
   };
 
-  /** @param {Uint8Array} bytes */
-  const reply = (bytes) => {
-    const send = () => {
-      if (link.isOpen) link.write(bytes).catch(() => {});
-    };
-    if (answerDelayMs > 0) {
-      const t = setTimeout(send, answerDelayMs);
-      /** @type {any} */ (t).unref?.();
-    } else send();
-  };
+  const reply = replier(link, answerDelayMs);
 
   /**
    * Apply a write when the register is one of the four and the value in range (spec 7).
@@ -253,9 +240,7 @@ export function createDalyBalancerSimulator(link, opts = {}) {
   };
 
   step(0);
-  const assembler = createRequestAssembler({ onFrame: handle });
-  const off = link.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const stopTimer = stepMs > 0 ? every(() => step(stepMs / 1000), stepMs) : () => {};
+  const stop = serve(link, createRequestAssembler({ onFrame: handle }), step, stepMs);
 
   return {
     battery: sim,
@@ -264,9 +249,6 @@ export function createDalyBalancerSimulator(link, opts = {}) {
     received,
     /** Advance the simulation by dt seconds (tests without the timer). */
     step,
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop,
   };
 }

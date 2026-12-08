@@ -1,5 +1,10 @@
-import { BaseDriver, msg, fieldMap } from '@ubms/bms-core';
+import { msg, fieldMap } from '@ubms/bms-core';
 import { FrameChannel, sleep, u16be } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { encodeReadRequest, encodeWriteSingle, modbusRegisters } from '../common/modbus.js';
+import { clamp, errorText, isSerialLink, isTimeout, orNoAnswer, waitUntil } from '../common/util.js';
 import {
   CMD,
   D2,
@@ -19,15 +24,12 @@ import {
   encodeBatteryCodeWrite,
   encodeClassicRead,
   encodeClassicWrite,
-  encodeModbusRead,
-  encodeModbusWrite,
   encodeMosfet,
   encodeReset,
   encodeSetSoc,
   failureAlarms,
   framesComplete,
   isClassicBoardAddress,
-  modbusRegisters,
   modbusRequestAddress,
   modbusResponseAddress,
   p81Alarms,
@@ -52,7 +54,6 @@ import {
   groupRaw,
   registerWriteValue,
   setGroupValue,
-  storeRegisters,
 } from './settings.js';
 import { createDalySimulator, createDalyModbusSimulator } from './simulator.js';
 
@@ -75,36 +76,7 @@ export const DALY_VENDOR = 'Daly BMS';
 /** Protocol variants reported through `setVariant()`. */
 export const VARIANT = Object.freeze({ CLASSIC: 'DALY_CLASSIC', D2: 'DALY_MODBUS_D2', P81: 'DALY_MODBUS_81' });
 
-/** Labels of the cell temperature probes (literal for the translation checker). */
-const TEMP_LABELS = [
-  msg('Temperature 1'),
-  msg('Temperature 2'),
-  msg('Temperature 3'),
-  msg('Temperature 4'),
-  msg('Temperature 5'),
-  msg('Temperature 6'),
-  msg('Temperature 7'),
-  msg('Temperature 8'),
-  msg('Temperature 9'),
-  msg('Temperature 10'),
-  msg('Temperature 11'),
-  msg('Temperature 12'),
-  msg('Temperature 13'),
-  msg('Temperature 14'),
-  msg('Temperature 15'),
-  msg('Temperature 16'),
-];
-
 const NO_ANSWER = msg('No answer from the BMS. It may be asleep or out of range.');
-
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {import('@ubms/transport').Link} link */
-const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
  * Run one read that every working device answers; a timeout means the device is silent (asleep
@@ -116,6 +88,20 @@ async function ensureAnswering(read) {
     await read();
   } catch (err) {
     if (isTimeout(err)) throw new Error(NO_ANSWER);
+  }
+}
+
+/**
+ * One optional read of readInfo: a failure is logged as a warning and the other reads go on.
+ * @param {ChannelDriver} driver
+ * @param {string} what
+ * @param {() => Promise<void>} fn
+ */
+async function attempt(driver, what, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    driver.logWarn(`Daly ${what}: ${errorText(err)}`);
   }
 }
 
@@ -381,7 +367,7 @@ const CLASSIC_TIMING = Object.freeze({
   serial: { timeout: 500, retries: 2, gap: 20, quiet: 40 },
 });
 
-export class DalyClassicDriver extends BaseDriver {
+export class DalyClassicDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -421,10 +407,6 @@ export class DalyClassicDriver extends BaseDriver {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   /** @param {Uint8Array} f */
   #fromBms(f) {
     if (!isClassicBoardAddress(f[1])) return false;
@@ -434,13 +416,6 @@ export class DalyClassicDriver extends BaseDriver {
   /** @param {number} cmd */
   #match(cmd) {
     return (/** @type {Uint8Array} */ f) => f[2] === cmd && this.#fromBms(f);
-  }
-
-  /** Wait the gap after the last received frame (half duplex RS485, spec 2.2 and 4.1). */
-  async #gap() {
-    if (!this.timing.gap) return;
-    const idle = Date.now() - this.channel.lastFrameAt;
-    if (idle < this.timing.gap) await sleep(this.timing.gap - idle);
   }
 
   /**
@@ -463,7 +438,8 @@ export class DalyClassicDriver extends BaseDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async #request(bytes, replyCmd, { timeout = this.timing.timeout, retries = this.timing.retries } = {}) {
-    await this.#gap();
+    // The gap after the last received frame (half duplex RS485, spec 2.2 and 4.1).
+    await waitUntil(this.channel.lastFrameAt + this.timing.gap);
     const d = describe(bytes);
     const frame = await this.channel.requestUnqueued(bytes, { match: this.#match(replyCmd), timeout, retries, name: d?.name, decode: d?.decode });
     if (this.replyBoard === undefined) this.replyBoard = frame[1];
@@ -492,7 +468,7 @@ export class DalyClassicDriver extends BaseDriver {
     const match = this.#match(cmd);
     let lastErr;
     for (let attempt = 0; attempt <= Math.min(1, this.timing.retries); attempt++) {
-      await this.#gap();
+      await waitUntil(this.channel.lastFrameAt + this.timing.gap);
       try {
         const frames = await this.channel.requestManyUnqueued(req, {
           match: (f) => match(f) && f[4] >= 1,
@@ -566,7 +542,7 @@ export class DalyClassicDriver extends BaseDriver {
       if (status && (status.cellCount < 1 || status.cellCount > 48)) return null;
       if (status) this.live.set(CMD.STATUS, status);
       this.setVariant(VARIANT.CLASSIC);
-      this.log?.event(`Daly classic: host address 0x${this.host.toString(16).toUpperCase()}, board ${this.replyBoard ?? '?'}`, { source: this.definition.id });
+      this.logEvent(`Daly classic: host address 0x${this.host.toString(16).toUpperCase()}, board ${this.replyBoard ?? '?'}`);
       return { variant: VARIANT.CLASSIC, confidence: 1, info: { vendor: DALY_VENDOR, protocol: this.definition.protocol } };
     });
   }
@@ -579,18 +555,12 @@ export class DalyClassicDriver extends BaseDriver {
   /** Live poll 0x90..0x98 (spec 4.1 step 3). */
   async #poll() {
     /** @type {Record<string, any>} */
-    let soc;
-    try {
-      soc = parseClassic(await this.#read(CMD.SOC));
-    } catch (err) {
-      if (isTimeout(err)) throw new Error(NO_ANSWER);
-      throw err;
-    }
+    const soc = parseClassic(await orNoAnswer(this.#read(CMD.SOC), NO_ANSWER));
     for (const cmd of [CMD.CELL_RANGE, CMD.TEMP_RANGE, CMD.MOSFET, CMD.STATUS]) {
       try {
         this.live.set(cmd, parseClassic(await this.#read(cmd)));
       } catch (err) {
-        this.log?.warn(`Daly ${describe(encodeClassicRead(this.host, cmd))?.name}: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly ${describe(encodeClassicRead(this.host, cmd))?.name}: ${errorText(err)}`);
       }
     }
     const status = this.live.get(CMD.STATUS);
@@ -602,7 +572,7 @@ export class DalyClassicDriver extends BaseDriver {
         const cells = assembleCells(await this.#readFrames(CMD.CELLS, Math.ceil(cellCount / 3)), cellCount);
         if (cells) this.cells = cells;
       } catch (err) {
-        this.log?.warn(`Daly cell voltages: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly cell voltages: ${errorText(err)}`);
       }
     }
     if (sensorCount) {
@@ -610,7 +580,7 @@ export class DalyClassicDriver extends BaseDriver {
         const temps = assembleTemperatures(await this.#readFrames(CMD.TEMPERATURES, Math.ceil(sensorCount / 7)), sensorCount);
         if (temps) this.temperatures = temps;
       } catch (err) {
-        this.log?.warn(`Daly temperatures: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly temperatures: ${errorText(err)}`);
       }
     }
     for (const cmd of [CMD.BALANCE, CMD.FAILURES]) {
@@ -619,12 +589,12 @@ export class DalyClassicDriver extends BaseDriver {
         if (cmd === CMD.BALANCE) this.balance = data;
         else this.failures = data;
       } catch (err) {
-        this.log?.warn(`Daly ${describe(encodeClassicRead(this.host, cmd))?.name}: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly ${describe(encodeClassicRead(this.host, cmd))?.name}: ${errorText(err)}`);
       }
     }
     const mosfet = this.live.get(CMD.MOSFET);
     const { current, flipped } = this.sign.apply(soc.current, mosfet?.state);
-    if (flipped) this.log?.event('Daly: the current sign disagreed with the charge state of the BMS, the direction is inverted', { source: this.definition.id });
+    if (flipped) this.logEvent('Daly: the current sign disagreed with the charge state of the BMS, the direction is inverted');
     return classicSnapshot(
       { soc, mosfet, status, cells: this.cells, temperatures: this.temperatures, balance: this.balance, failures: this.failures },
       { current, capacityNominal: this.capacityNominal },
@@ -647,37 +617,30 @@ export class DalyClassicDriver extends BaseDriver {
       const out = { vendor: DALY_VENDOR, protocol: this.definition.protocol };
       /** @type {Record<string, ExtraValue>} */
       const extra = { hostAddress: { label: msg('Host address'), value: `0x${this.host.toString(16).toUpperCase()}` } };
-      const attempt = async (/** @type {string} */ what, /** @type {() => Promise<void>} */ fn) => {
-        try {
-          await fn();
-        } catch (err) {
-          this.log?.warn(`Daly ${what}: ${errorText(err)}`, { source: this.definition.id });
-        }
-      };
-      await attempt('software version', async () => {
+      await attempt(this, 'software version', async () => {
         const v = await this.#readText(CMD.SOFTWARE_VERSION);
         if (v) out.softwareVersion = v;
       });
-      await attempt('hardware version', async () => {
+      await attempt(this, 'hardware version', async () => {
         const v = await this.#readText(CMD.HARDWARE_VERSION);
         if (v) {
           out.hardwareVersion = v;
           out.model = v;
         }
       });
-      await attempt('battery information', async () => {
+      await attempt(this, 'battery information', async () => {
         const g = parseClassic(await this.#read(CMD.BATTERY_INFO));
         out.manufactureDate = g.productionDate;
       });
-      await attempt('rated capacity', async () => {
+      await attempt(this, 'rated capacity', async () => {
         const g = parseClassic(await this.#read(CMD.RATED));
         if (g.ratedCapacity > 0) this.capacityNominal = g.ratedCapacity;
       });
-      await attempt('battery code', async () => {
+      await attempt(this, 'battery code', async () => {
         const code = await this.#readText(CMD.BATTERY_CODE);
         if (code) extra.batteryCode = { label: msg('Battery code'), value: code };
       });
-      await attempt('firmware index', async () => {
+      await attempt(this, 'firmware index', async () => {
         const g = parseClassic(await this.#read(CMD.FIRMWARE_INDEX));
         if (g.text.trim()) extra.firmwareIndex = { label: msg('Firmware index'), value: g.text.trim() };
       });
@@ -699,7 +662,7 @@ export class DalyClassicDriver extends BaseDriver {
           groups.set(cmd, Uint8Array.from((await this.#read(cmd)).subarray(4, 12)));
           answered++;
         } catch (err) {
-          this.log?.warn(`Daly settings group 0x${cmd.toString(16).toUpperCase()}: ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`Daly settings group 0x${cmd.toString(16).toUpperCase()}: ${errorText(err)}`);
           // The first two groups unanswered: ask for the SOC, which every board answers. A BMS
           // that does not answer it either is asleep or out of range; do not wait for every other
           // group (spec 12.2).
@@ -714,13 +677,13 @@ export class DalyClassicDriver extends BaseDriver {
         const code = await this.#readText(CMD.BATTERY_CODE);
         if (code !== null) values['daly.battery_code'] = code;
       } catch (err) {
-        this.log?.warn(`Daly battery code: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly battery code: ${errorText(err)}`);
       }
       try {
         values['soc.value'] = parseClassic(await this.#read(CMD.SOC)).soc;
         answered++;
       } catch (err) {
-        this.log?.warn(`Daly SOC: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly SOC: ${errorText(err)}`);
       }
       try {
         const m = parseClassic(await this.#read(CMD.MOSFET));
@@ -729,7 +692,7 @@ export class DalyClassicDriver extends BaseDriver {
         values['switch.discharge'] = m.dischargeMos;
         answered++;
       } catch (err) {
-        this.log?.warn(`Daly MOSFET state: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly MOSFET state: ${errorText(err)}`);
       }
       if (!answered) throw new Error(msg('The BMS did not answer the settings requests'));
       values['daly.invert_current'] = this.sign.invert;
@@ -745,10 +708,10 @@ export class DalyClassicDriver extends BaseDriver {
   async #sendWrite(bytes) {
     try {
       const ack = await this.#request(bytes, bytes[2], { timeout: this.timing.timeout, retries: 0 });
-      if (ack[4] !== 1) this.log?.event(`Daly write 0x${bytes[2].toString(16).toUpperCase()}: acknowledged with ${ack[4]}`, { source: this.definition.id });
+      if (ack[4] !== 1) this.logEvent(`Daly write 0x${bytes[2].toString(16).toUpperCase()}: acknowledged with ${ack[4]}`);
     } catch (err) {
       if (!isTimeout(err)) throw err;
-      this.log?.warn(`Daly write 0x${bytes[2].toString(16).toUpperCase()}: no acknowledgement`, { source: this.definition.id });
+      this.logWarn(`Daly write 0x${bytes[2].toString(16).toUpperCase()}: no acknowledgement`);
     }
   }
 
@@ -796,7 +759,7 @@ export class DalyClassicDriver extends BaseDriver {
       await this.#request(req, req[2], { retries: 1 });
     } catch (err) {
       if (!isTimeout(err)) throw err;
-      this.log?.warn(`Daly ${key} MOSFET: no answer to the command`, { source: this.definition.id });
+      this.logWarn(`Daly ${key} MOSFET: no answer to the command`);
     }
     for (let i = 0; i < 4; i++) {
       await sleep(i === 0 ? 100 : 300);
@@ -817,7 +780,7 @@ export class DalyClassicDriver extends BaseDriver {
   async #writeBatteryCode(text) {
     if (!/^[\x20-\x7e]*$/.test(text) || text.length > 35) throw new Error(msg('Use at most 35 ASCII letters, digits and symbols'));
     const frames = encodeBatteryCodeWrite(this.host, text);
-    await this.#gap();
+    await waitUntil(this.channel.lastFrameAt + this.timing.gap);
     for (const fr of frames.slice(0, -1)) {
       const d = describe(fr);
       await this.link.write(fr, { name: d?.name, decode: d?.decode });
@@ -832,9 +795,7 @@ export class DalyClassicDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (field) => field.type === 'action');
     const kind = f.meta?.kind;
     if (kind === 'local') {
       this.sign.user = !!value;
@@ -860,14 +821,9 @@ export class DalyClassicDriver extends BaseDriver {
         await this.#request(encodeReset(this.host), CMD.RESET, { timeout: 1000, retries: 0 });
       } catch (err) {
         if (!isTimeout(err)) throw err;
-        this.log?.event('Daly reset: no answer, the BMS may be restarting', { source: this.definition.id });
+        this.logEvent('Daly reset: no answer, the BMS may be restarting');
       }
     });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
@@ -887,7 +843,7 @@ const MODBUS_TIMING = Object.freeze({
 const D2_LABEL = msg('Daly Modbus, D2 register map');
 const P81_LABEL = msg('Daly Modbus, 0x81 register map');
 
-export class DalyModbusDriver extends BaseDriver {
+export class DalyModbusDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -937,10 +893,6 @@ export class DalyModbusDriver extends BaseDriver {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 1000, minPollIntervalMs: 500 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
   get protocolLabel() {
     return this.flavour === 'p81' ? P81_LABEL : this.flavour === 'd2' ? D2_LABEL : this.definition.protocol;
   }
@@ -951,12 +903,6 @@ export class DalyModbusDriver extends BaseDriver {
     this.schema = flavour === 'd2' ? buildD2Schema({ balancerSwitch: this.balancerSwitch !== undefined }) : buildP81Schema();
     this.fields = fieldMap(this.schema);
     this.setVariant(flavour === 'd2' ? VARIANT.D2 : VARIANT.P81);
-  }
-
-  async #gap() {
-    if (!this.timing.gap) return;
-    const idle = Date.now() - this.channel.lastFrameAt;
-    if (idle < this.timing.gap) await sleep(this.timing.gap - idle);
   }
 
   get #requestAddress() {
@@ -975,8 +921,8 @@ export class DalyModbusDriver extends BaseDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async #read(start, count, { timeout = this.timing.timeout, retries = this.timing.retries } = {}) {
-    await this.#gap();
-    const req = encodeModbusRead(this.#requestAddress, start, count);
+    await waitUntil(this.channel.lastFrameAt + this.timing.gap);
+    const req = encodeReadRequest(this.#requestAddress, MODBUS.READ, start, count);
     const resp = this.#responseAddress;
     const d = describe(req, { direction: 'tx' });
     this.expectedByteCount = 2 * count;
@@ -990,7 +936,7 @@ export class DalyModbusDriver extends BaseDriver {
         decode: d?.decode,
       });
       if (frame[1] & 0x80) {
-        this.log?.warn(`Daly Modbus exception ${frame[2]} for register 0x${start.toString(16).toUpperCase()}`, { source: this.definition.id });
+        this.logWarn(`Daly Modbus exception ${frame[2]} for register 0x${start.toString(16).toUpperCase()}`);
         throw new Error(msg('The BMS rejected the request'));
       }
       return frame;
@@ -1007,8 +953,8 @@ export class DalyModbusDriver extends BaseDriver {
    * @param {{ timeout?: number, retries?: number }} [opts]
    */
   async #write(register, value, { timeout = this.timing.timeout, retries = 1 } = {}) {
-    await this.#gap();
-    const req = encodeModbusWrite(this.#requestAddress, register, value);
+    await waitUntil(this.channel.lastFrameAt + this.timing.gap);
+    const req = encodeWriteSingle(this.#requestAddress, register, value);
     const resp = this.#responseAddress;
     const d = describe(req, { direction: 'tx' });
     // A write echo with a bad CRC is dropped by the assembler; the retry repeats the (idempotent)
@@ -1034,7 +980,7 @@ export class DalyModbusDriver extends BaseDriver {
     try {
       this.rt2 = parseP81Realtime2(await this.#read(P81.REALTIME_2.start, P81.REALTIME_2.count, opts));
     } catch (err) {
-      this.log?.warn(`Daly realtime block 2: ${errorText(err)}`, { source: this.definition.id });
+      this.logWarn(`Daly realtime block 2: ${errorText(err)}`);
     }
     return rt1;
   }
@@ -1070,14 +1016,7 @@ export class DalyModbusDriver extends BaseDriver {
   }
 
   async poll() {
-    const snap = await this.channel.exclusive(async () => {
-      try {
-        return this.flavour === 'p81' ? await this.#pollP81() : await this.#pollD2();
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
-    });
+    const snap = await this.channel.exclusive(() => orNoAnswer(this.flavour === 'p81' ? this.#pollP81() : this.#pollD2(), NO_ANSWER));
     this.publish(snap);
   }
 
@@ -1108,14 +1047,14 @@ export class DalyModbusDriver extends BaseDriver {
       }
     }
     const { current, flipped } = this.sign.apply(st.current, st.chargeDischargeState);
-    if (flipped) this.log?.event('Daly: the current sign disagreed with the charge state of the BMS, the direction is inverted', { source: this.definition.id });
+    if (flipped) this.logEvent('Daly: the current sign disagreed with the charge state of the BMS, the direction is inverted');
     return d2Snapshot(st, { current, mos: this.mos, balancerSwitch: this.balancerSwitch, capacityNominal: this.capacityNominal, batteryType: this.batteryType });
   }
 
   async #pollP81() {
     const rt1 = await this.#readP81Realtime();
     const { current, flipped } = this.sign.apply(rt1.current, this.rt2?.chargeDischargeState);
-    if (flipped) this.log?.event('Daly: the current sign disagreed with the charge state of the BMS, the direction is inverted', { source: this.definition.id });
+    if (flipped) this.logEvent('Daly: the current sign disagreed with the charge state of the BMS, the direction is inverted');
     return p81Snapshot(rt1, this.rt2, { current });
   }
 
@@ -1139,15 +1078,8 @@ export class DalyModbusDriver extends BaseDriver {
       const out = { vendor: DALY_VENDOR, protocol: this.protocolLabel };
       /** @type {Record<string, ExtraValue>} */
       const extra = {};
-      const attempt = async (/** @type {string} */ what, /** @type {() => Promise<void>} */ fn) => {
-        try {
-          await fn();
-        } catch (err) {
-          this.log?.warn(`Daly ${what}: ${errorText(err)}`, { source: this.definition.id });
-        }
-      };
       if (this.flavour === 'p81') {
-        await attempt('version', async () => {
+        await attempt(this, 'version', async () => {
           // Field names other than the battery code are unverified (spec 10.3).
           const v = parseP81Version(await this.#read(P81.VERSION.start, P81.VERSION.count));
           if (v.softwareVersion) out.softwareVersion = v.softwareVersion;
@@ -1157,21 +1089,21 @@ export class DalyModbusDriver extends BaseDriver {
           if (v.batteryCode) extra.batteryCode = { label: msg('Battery code'), value: v.batteryCode };
         });
       } else {
-        await attempt('version', async () => {
+        await attempt(this, 'version', async () => {
           const v = parseD2Version(await this.#read(D2.VERSION.start, D2.VERSION.count));
           if (v.softwareVersion) out.softwareVersion = v.softwareVersion;
           if (v.hardwareVersion) out.hardwareVersion = v.hardwareVersion;
           if (v.machineCode) extra.machineCode = { label: msg('Machine code'), value: v.machineCode };
         });
-        await attempt('production date', async () => {
+        await attempt(this, 'production date', async () => {
           out.manufactureDate = parseD2ProductionDate(await this.#read(D2.PRODUCTION_DATE.start, D2.PRODUCTION_DATE.count)).productionDate;
         });
-        await attempt('settings', async () => {
+        await attempt(this, 'settings', async () => {
           const g = modbusRegisters(await this.#read(D2.SETTINGS.start, D2.SETTINGS.count));
           if (g[0] > 0) this.capacityNominal = g[0] / 10;
           this.batteryType = g[9];
         });
-        await attempt('balancer switch', async () => {
+        await attempt(this, 'balancer switch', async () => {
           this.#setBalancerRegister(modbusRegisters(await this.#read(D2.BALANCER.start, D2.BALANCER.count, { retries: 0 }))[0]);
         });
       }
@@ -1190,10 +1122,10 @@ export class DalyModbusDriver extends BaseDriver {
       const blocks = this.flavour === 'p81' ? P81_SETTING_BLOCKS : D2_SETTING_BLOCKS;
       for (const [i, block] of blocks.entries()) {
         try {
-          storeRegisters(regs, block.start, modbusRegisters(await this.#read(block.start, block.count)));
+          modbusRegisters(await this.#read(block.start, block.count)).forEach((v, k) => regs.set(block.start + k, v));
           answered++;
         } catch (err) {
-          this.log?.warn(`Daly ${block.name} (0x${block.start.toString(16).toUpperCase()}): ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`Daly ${block.name} (0x${block.start.toString(16).toUpperCase()}): ${errorText(err)}`);
           // The first block unanswered: one live read tells a silent BMS (asleep, out of range)
           // from a missing block, so a silent one does not get every other block (spec 12.2).
           if (i === 0 && isTimeout(err)) {
@@ -1220,7 +1152,7 @@ export class DalyModbusDriver extends BaseDriver {
         }
         answered++;
       } catch (err) {
-        this.log?.warn(`Daly live data for settings: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly live data for settings: ${errorText(err)}`);
       }
       if (!answered) throw new Error(msg('The BMS did not answer the settings requests'));
       const schema = /** @type {import('@ubms/bms-core/settings').SettingsSchema} */ (this.schema);
@@ -1273,9 +1205,7 @@ export class DalyModbusDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (field) => field.type === 'action');
     const meta = f.meta ?? {};
     if (meta.kind === 'local') {
       this.sign.user = !!value;
@@ -1310,14 +1240,9 @@ export class DalyModbusDriver extends BaseDriver {
       } catch (err) {
         // Restart and shutdown may silence the BMS before the echo arrives.
         if (!isTimeout(err) || id === 'daly.current_zero') throw err;
-        this.log?.event(`Daly ${id}: no echo, the BMS may be restarting or off`, { source: this.definition.id });
+        this.logEvent(`Daly ${id}: no echo, the BMS may be restarting or off`);
       }
     });
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
@@ -1331,24 +1256,8 @@ export class DalyModbusDriver extends BaseDriver {
  * @param {string} prefix
  */
 const bleProfiles = (prefix) => [
-  {
-    id: `${prefix}-fff0`,
-    label: 'FFF0 (FFF1/FFF2)',
-    service: 0xfff0,
-    notify: 0xfff1,
-    write: 0xfff2,
-    writeMode: /** @type {const} */ ('prefer-without-response'),
-    chunkSize: 20,
-  },
-  {
-    id: `${prefix}-ff00`,
-    label: 'FF00 (FF01/FF02)',
-    service: 0xff00,
-    notify: 0xff01,
-    write: 0xff02,
-    writeMode: /** @type {const} */ ('prefer-without-response'),
-    chunkSize: 20,
-  },
+  gattProfile(`${prefix}-fff0`, 'FFF0 (FFF1/FFF2)', [0xfff0, 0xfff1, 0xfff2], 'prefer-without-response'),
+  gattProfile(`${prefix}-ff00`, 'FF00 (FF01/FF02)', [0xff00, 0xff01, 0xff02], 'prefer-without-response'),
 ];
 
 /**
@@ -1367,16 +1276,7 @@ const bleAdvertising = {
  * setting, so it is not offered.
  * @param {string} prefix
  */
-const serialProfiles = (prefix) => [
-  {
-    id: `${prefix}-9600`,
-    label: 'UART / RS485 9600 8N1',
-    baudRate: 9600,
-    dataBits: /** @type {const} */ (8),
-    stopBits: /** @type {const} */ (1),
-    parity: /** @type {const} */ ('none'),
-  },
-];
+const serialProfiles = (prefix) => [serialProfile(`${prefix}-9600`, 'UART / RS485 9600 8N1', 9600)];
 
 const SERIAL_NOTE = msg(
   'UART (3.3 V TTL, ground is the battery negative B-) or RS485 at 9600 baud. RS485 traffic does not wake a sleeping BMS: wake it with current, the button or the UART.',

@@ -59,13 +59,13 @@ const START_OUTSIDE_CHEMISTRY = msg(
  * (spec 7.5): LiFePO4 2.5 to 3.6 V, ternary lithium 3.0 to 4.15 V, LTO 1.8 to 2.8 V.
  * @type {Record<number, [number, number]>}
  */
-export const CHEMISTRY_RANGE = { 0: [2.5, 3.6], 1: [3.0, 4.15], 2: [1.8, 2.8] };
+const CHEMISTRY_RANGE = { 0: [2.5, 3.6], 1: [3.0, 4.15], 2: [1.8, 2.8] };
 
 /** Shortest sleep time ubms writes, s (ubms choice: the effect of shorter values is undocumented). */
-export const MIN_SLEEP_S = 60;
+const MIN_SLEEP_S = 60;
 
 /** Sleep time below which the write is warned about, s (ubms choice, spec 7.3). */
-export const SHORT_SLEEP_S = 600;
+const SHORT_SLEEP_S = 600;
 
 /**
  * @param {string} id
@@ -150,7 +150,7 @@ export function decodeBalancerSettings(schema, { settings = null, switchBlock = 
  * @param {SettingField} f
  * @param {any} value engineering units
  */
-export function inSchemaRange(f, value) {
+function inSchemaRange(f, value) {
   if (f.type !== 'number') return true;
   const n = Number(value);
   if (value === null || value === '' || !Number.isFinite(n)) return false;

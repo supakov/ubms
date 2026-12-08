@@ -1,5 +1,5 @@
-import { SimBattery } from '../common/sim-battery.js';
-import { every } from '../common/util.js';
+import { SimBattery, rng } from '../common/sim-battery.js';
+import { serve } from '../common/sim.js';
 import {
   DEVICE,
   OP,
@@ -52,18 +52,6 @@ function lfpCell(soc) {
     if (s <= s1) return v0 + ((v1 - v0) * (s - s0)) / (s1 - s0);
   }
   return LFP_OCV[LFP_OCV.length - 1][1];
-}
-
-/** Small deterministic PRNG (mulberry32). @param {number} seed */
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /**
@@ -329,17 +317,14 @@ export function createAtorchSimulator(device, opts = {}) {
       else received.push({ unknown: Array.from(frame), at: Date.now() });
     },
   });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
 
   tick(0);
-  const dt = intervalMs / 1000;
-  const stopTimer =
-    intervalMs > 0
-      ? every(() => {
-          tick(dt);
-          push();
-        }, intervalMs)
-      : () => {};
+  /** One report interval: advance the model, then push a report. @param {number} dt seconds */
+  const step = (dt) => {
+    tick(dt);
+    push();
+  };
+  const stop = serve(device, assembler, step, intervalMs);
 
   return {
     state,
@@ -355,9 +340,6 @@ export function createAtorchSimulator(device, opts = {}) {
     setPx100(on) {
       px100 = on;
     },
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop,
   };
 }

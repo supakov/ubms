@@ -1,5 +1,6 @@
 import { FrameAssembler, crc16Modbus, hex } from '@ubms/transport';
 import { r } from '../common/util.js';
+import { u16 } from './protocol.js';
 
 /**
  * JBD UP series rack BMS (UP16S020, UP16S015) over RS485, pure functions without I/O
@@ -27,8 +28,6 @@ export const UP_MAX_ADDRESS = 247;
 /** Temperatures: degrees C = (raw - 500) / 10 (spec 6.10). @param {number} raw */
 export const upTemp = (raw) => r((raw - 500) / 10, 1);
 
-/** @param {ArrayLike<number>} b @param {number} i */
-const u16 = (b, i) => ((b[i] << 8) | b[i + 1]) >>> 0;
 /** @param {ArrayLike<number>} b @param {number} i */
 const u32 = (b, i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
 

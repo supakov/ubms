@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { ProtocolLog, createLinkPair, fromHex, hex, canonicalUuid } from '@ubms/transport';
+import { fakeBleHandle, loadVectors, near, vectorLookup } from './helpers.js';
 import { BaseDriver, BmsSession, DriverRegistry, fieldMap, validateAll, validateValue, warnAll } from '@ubms/bms-core';
 import {
   CONTROL,
@@ -53,40 +54,8 @@ import { createDalySimulator } from '../src/daly/index.js';
 /** @typedef {{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, description: string, expected: Record<string, any> }} Vector */
 
 /** @type {Vector[]} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/jbd.json', import.meta.url), 'utf8'));
-const byId = new Map(vectors.map((v) => [v.id, v]));
-/** @param {string} id */
-const vec = (id) => {
-  const v = byId.get(id);
-  assert.ok(v, `vector ${id}`);
-  return /** @type {Vector} */ (v);
-};
-
-/**
- * Deep comparison of the expected keys with a tolerance for numbers.
- * @param {any} actual
- * @param {any} expected
- * @param {string} path
- */
-function near(actual, expected, path) {
-  if (typeof expected === 'number') {
-    assert.equal(typeof actual, 'number', `${path}: expected a number, got ${JSON.stringify(actual)}`);
-    assert.ok(Math.abs(actual - expected) < 1e-9, `${path}: ${actual} != ${expected}`);
-    return;
-  }
-  if (expected === null || typeof expected !== 'object') {
-    assert.equal(actual, expected, path);
-    return;
-  }
-  if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${path}: expected an array, got ${JSON.stringify(actual)}`);
-    assert.equal(actual.length, expected.length, `${path}: length`);
-    expected.forEach((e, i) => near(actual[i], e, `${path}[${i}]`));
-    return;
-  }
-  assert.ok(actual && typeof actual === 'object', `${path}: expected an object, got ${JSON.stringify(actual)}`);
-  for (const k of Object.keys(expected)) near(actual[k], expected[k], `${path}.${k}`);
-}
+const vectors = loadVectors('jbd');
+const vec = vectorLookup(vectors);
 
 /** Keys of `expected` that describe the capture, not the decoded frame. */
 const META_KEYS = new Set(['notifications', 'cipher', 'discardedBytes', 'frames', 'frame']);
@@ -681,14 +650,9 @@ test('driver contract: BaseDriver subclass, capabilities, schema and no browser 
     await host.close();
     await device.close();
   }
+  // The em dash is checked for every file of the repository by scripts/test/text.test.js.
   const dir = new URL('../src/jbd/', import.meta.url);
-  const files = [...readdirSync(dir).map((f) => new URL(f, dir)), new URL('../test/jbd.test.js', import.meta.url), new URL('../../../docs/protocols/jbd.md', import.meta.url), new URL('./vectors/jbd.json', import.meta.url)];
-  const dash = String.fromCharCode(0x2014);
-  for (const f of files) {
-    const text = readFileSync(f, 'utf8');
-    assert.equal(text.includes(dash), false, `${f.pathname}: em dash`);
-    if (f.pathname.includes('/src/jbd/')) assert.doesNotMatch(text, /\b(navigator|window|document|localStorage)\./, f.pathname);
-  }
+  for (const f of readdirSync(dir)) assert.doesNotMatch(readFileSync(new URL(f, dir), 'utf8'), /\b(navigator|window|document|localStorage)\./, f);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -1229,50 +1193,9 @@ test('session: UP series pack over RS485 (experimental, read only)', async () =>
 // Temporary registry with the existing drivers
 // ---------------------------------------------------------------------------------------------
 
-/** Registration order recommended in src/jbd/index.js. */
-/** The registered driver list (packages/bms-drivers/src/index.js), which includes the JBD family. */
-function combinedDrivers() {
-  return drivers;
-}
-
-/**
- * Fake Bluetooth handle: every opened channel gets a fresh device simulator.
- * @param {string} name
- * @param {number[]} services
- * @param {(device: import('@ubms/transport').MemoryLink) => { stop: () => void }} attach
- */
-function fakeBleHandle(name, services, attach) {
-  /** @type {Array<{ stop: () => void }>} */
-  const sims = [];
-  /** @type {string[]} */
-  const opened = [];
-  return {
-    sims,
-    opened,
-    handle: {
-      id: name,
-      name,
-      connected: true,
-      async connect() {},
-      async disconnect() {},
-      async discover() {
-        return services.map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-      },
-      /** @param {any} profile */
-      async openChannel(profile) {
-        opened.push(profile.id);
-        const { host, device } = createLinkPair({ deviceChunkSize: 20, kind: 'ble', name });
-        await device.open();
-        await host.open();
-        sims.push(attach(device));
-        return host;
-      },
-    },
-  };
-}
-
 test('registry: JBD together with the existing drivers', async () => {
-  const list = combinedDrivers();
+  // The registered driver list (packages/bms-drivers/src/index.js), which includes the JBD family.
+  const list = drivers;
   const registry = new DriverRegistry(list);
   assert.equal(new Set(list.map((d) => d.id)).size, list.length, 'unique ids');
   assert.ok(registry.families().some((f) => f.id === 'jbd' && f.drivers.length === 2));
@@ -1291,21 +1214,21 @@ test('registry: JBD together with the existing drivers', async () => {
   assert.ok(serial.indexOf('jbd') < serial.indexOf('daly-modbus') && serial.indexOf('jbd-up-rs485') > serial.indexOf('daly'));
 
   // Bluetooth auto-detection: a JBD on FF00, then a Daly with an unknown name on FF00.
-  const jbd = fakeBleHandle('xiaoxiang BMS', [0xff00, 0x180a], (device) => createJbdSimulator(device, { tickMs: 0 }));
+  const jbd = fakeBleHandle(undefined, { kind: 'ble', name: 'xiaoxiang BMS', linkName: 'xiaoxiang BMS', services: [0xff00, 0x180a], attach: (device) => createJbdSimulator(device, { tickMs: 0 }) });
   const a = makeSession(registry);
   const first = nextSnapshot(a.session);
-  await a.session.connect({ kind: 'ble', handle: jbd.handle });
+  await a.session.connect({ kind: 'ble', handle: jbd });
   assert.equal(a.session.definition?.id, 'jbd');
-  assert.deepEqual(jbd.opened, ['jbd-ff00']);
+  assert.deepEqual(jbd.profiles, ['jbd-ff00']);
   assert.equal((await first).cells.length, 16);
   await a.session.disconnect();
   jbd.sims.forEach((s) => s.stop());
 
-  const daly = fakeBleHandle('BMS', [0xff00], (device) => createDalySimulator(device, { tickMs: 0 }));
+  const daly = fakeBleHandle(undefined, { kind: 'ble', name: 'BMS', linkName: 'BMS', services: [0xff00], attach: (device) => createDalySimulator(device, { tickMs: 0 }) });
   const b = makeSession(registry);
-  await b.session.connect({ kind: 'ble', handle: daly.handle });
+  await b.session.connect({ kind: 'ble', handle: daly });
   assert.equal(b.session.definition?.family, 'daly');
-  assert.equal(daly.opened[0], 'jbd-ff00', 'the JBD probe ran first and gave way');
+  assert.equal(daly.profiles[0], 'jbd-ff00', 'the JBD probe ran first and gave way');
   await b.session.disconnect();
   daly.sims.forEach((s) => s.stop());
 });

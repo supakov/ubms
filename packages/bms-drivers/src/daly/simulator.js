@@ -1,6 +1,7 @@
 import { setU16be, setU32be, u16be, u32be } from '@ubms/transport';
 import { SimBattery } from '../common/sim-battery.js';
-import { every } from '../common/util.js';
+import { extremes, serve } from '../common/sim.js';
+import { encodeReadResponse, withModbusCrc } from '../common/modbus.js';
 import {
   CMD,
   D2_REG,
@@ -13,8 +14,6 @@ import {
   createClassicAssembler,
   createModbusRequestAssembler,
   encodeClassic,
-  encodeModbusReadResponse,
-  encodeModbusWriteResponse,
   isClassicHostAddress,
   modbusRequestAddress,
   modbusResponseAddress,
@@ -55,20 +54,10 @@ function send(device, bytes) {
 function batteryView(battery) {
   const cells = battery.cellVoltages();
   const mv = cells.map((v) => Math.round(v * 1000));
-  let maxI = 0;
-  let minI = 0;
-  mv.forEach((v, i) => {
-    if (v > mv[maxI]) maxI = i;
-    if (v < mv[minI]) minI = i;
-  });
+  const { maxIndex: maxI, minIndex: minI } = extremes(mv);
   const voltage = mv.reduce((a, b) => a + b, 0) / 1000;
   const temps = battery.temps.map((t) => Math.round(t));
-  let tMax = 0;
-  let tMin = 0;
-  temps.forEach((t, i) => {
-    if (t > temps[tMax]) tMax = i;
-    if (t < temps[tMin]) tMin = i;
-  });
+  const { maxIndex: tMax, minIndex: tMin } = extremes(temps);
   const current = battery.current;
   return {
     mv,
@@ -387,21 +376,8 @@ export function createDalySimulator(device, opts = {}) {
     }
   };
 
-  const assembler = createClassicAssembler({ onFrame: handle });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const tickMs = opts.tickMs ?? 1000;
-  const stopTimer = tickMs > 0 ? every(() => battery.step(tickMs / 1000), tickMs) : () => {};
-  return {
-    battery,
-    groups,
-    texts,
-    state,
-    received,
-    stop() {
-      stopTimer();
-      off();
-    },
-  };
+  const stop = serve(device, createClassicAssembler({ onFrame: handle }), (dt) => battery.step(dt), opts.tickMs ?? 1000);
+  return { battery, groups, texts, state, received, stop };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -601,7 +577,10 @@ export function createDalyModbusSimulator(device, opts = {}) {
     }
   };
 
-  /** @param {Uint8Array} frame */
+  /**
+   * A write is answered with bytes 1..5 of the request: the echo of 0x06, start and count of 0x10.
+   * @param {Uint8Array} frame
+   */
   const handle = (frame) => {
     received.push(frame);
     if (Date.now() < state.sleepUntil) return;
@@ -611,30 +590,19 @@ export function createDalyModbusSimulator(device, opts = {}) {
     if (fn === MODBUS.READ) {
       if (register + word > regs.length || word < 1 || word > 125) return;
       refresh();
-      send(device, encodeModbusReadResponse(responseAddress, regs.subarray(register, register + word)));
+      send(device, encodeReadResponse(responseAddress, MODBUS.READ, regs.subarray(register, register + word)));
     } else if (fn === MODBUS.WRITE) {
       if (register >= regs.length) return;
       regs[register] = word;
       onWrite(register, word);
-      send(device, encodeModbusWriteResponse(responseAddress, MODBUS.WRITE, register, word));
+      send(device, withModbusCrc([responseAddress, ...frame.subarray(1, 6)]));
     } else if (fn === MODBUS.WRITE_MULTI) {
       for (let i = 0; i < word && register + i < regs.length; i++) regs[register + i] = u16be(frame, 6 + 2 * i);
-      send(device, encodeModbusWriteResponse(responseAddress, MODBUS.WRITE_MULTI, register, word));
+      send(device, withModbusCrc([responseAddress, ...frame.subarray(1, 6)]));
     }
   };
 
   const assembler = createModbusRequestAssembler({ onFrame: handle, addresses: [requestAddress] });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const tickMs = opts.tickMs ?? 1000;
-  const stopTimer = tickMs > 0 ? every(() => battery.step(tickMs / 1000), tickMs) : () => {};
-  return {
-    battery,
-    registers: regs,
-    state,
-    received,
-    stop() {
-      stopTimer();
-      off();
-    },
-  };
+  const stop = serve(device, assembler, (dt) => battery.step(dt), opts.tickMs ?? 1000);
+  return { battery, registers: regs, state, received, stop };
 }

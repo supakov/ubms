@@ -1,5 +1,8 @@
-import { BaseDriver, deriveSnapshot, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, sleep } from '@ubms/transport';
+import { deriveSnapshot, fieldMap, msg } from '@ubms/bms-core';
+import { FrameChannel } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { gattProfile } from '../common/links.js';
+import { isTimeout, waitUntil } from '../common/util.js';
 import {
   ChecksumPolicy,
   DEVICE,
@@ -45,10 +48,10 @@ import { createAtorchSimulator } from './simulator.js';
  * @typedef {import('./settings.js').Px100State} Px100State
  */
 
-export const ATORCH_VENDOR = 'Atorch';
+const ATORCH_VENDOR = 'Atorch';
 
 /** Chooser name prefixes (spec 11.1). JK, ANT and NEEY names do not start with any of them. */
-export const NAME_PREFIXES = Object.freeze(['DL24', 'DT24', 'DT3010', 'AT24', 'AT3010', 'UD18', 'UD24', 'UC96', 'S1BP', 'S1WP', 'J7']);
+const NAME_PREFIXES = Object.freeze(['DL24', 'DT24', 'DT3010', 'AT24', 'AT3010', 'UD18', 'UD24', 'UC96', 'S1BP', 'S1WP', 'J7']);
 
 /** Ranking pattern (spec 11.1). `JDY-19` (J7-H) is a generic module name and deliberately not matched. */
 export const NAME_PATTERN = /^(DL24|DT24|DT3010|AT24|AT3010|UD18|UD24|UC96|S1[A-Z]{0,3}|T18|J7)[A-Z0-9-]*[-_]BLE$/i;
@@ -188,9 +191,6 @@ export function reportSnapshot(r, { load = false, showTemperature = true, checks
   };
 }
 
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-
 /**
  * @typedef {Object} Px100Values
  * @property {Px100State} state
@@ -203,7 +203,7 @@ const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
  * @property {Set<string>} unread settings whose query did not answer
  */
 
-export class AtorchDriver extends BaseDriver {
+class AtorchDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -266,11 +266,10 @@ export class AtorchDriver extends BaseDriver {
 
   /** @param {'standard'|'from3'} rule */
   #onRule(rule) {
-    this.log?.event(
+    this.logEvent(
       rule === 'standard'
         ? 'Atorch: 5 reports in a row with a valid checksum, reports with a wrong checksum are dropped from now on'
         : 'Atorch: 5 reports in a row match the checksum from byte 3 (J7-C variant), other reports are dropped from now on',
-      { source: this.definition.id },
     );
   }
 
@@ -288,16 +287,13 @@ export class AtorchDriver extends BaseDriver {
       if (!d) return;
       this.detection = d;
       this.deviceType = d.deviceType;
-      this.log?.event(
-        d.checksum ? `Atorch: ${d.variant} report with a valid checksum` : `Atorch: two plausible ${d.variant} reports, the device does not send a valid checksum`,
-        { source: this.definition.id },
-      );
+      this.logEvent(d.checksum ? `Atorch: ${d.variant} report with a valid checksum` : `Atorch: two plausible ${d.variant} reports, the device does not send a valid checksum`);
       this.onDetect?.(d);
     }
     // The layout follows the type byte, never the name: the class of the AT24 / AT2401 is
     // unverified (spec 1.1).
     if (frame[3] !== this.deviceType) {
-      this.log?.warn(`Atorch: report of device type ${frame[3]} ignored, this connection is locked to type ${this.deviceType}`, { source: this.definition.id });
+      this.logWarn(`Atorch: report of device type ${frame[3]} ignored, this connection is locked to type ${this.deviceType}`);
       return;
     }
     const r = parseReport(frame);
@@ -461,7 +457,7 @@ export class AtorchDriver extends BaseDriver {
       if (px.state === 'unknown' || px.state === 'unanswered') {
         px.attempts++;
         px.state = 'unanswered';
-        this.log?.event(`Atorch: no PX100 answer (attempt ${px.attempts}), the load settings stay read only`, { source: this.definition.id });
+        this.logEvent(`Atorch: no PX100 answer (attempt ${px.attempts}), the load settings stay read only`);
       }
       return;
     }
@@ -557,7 +553,7 @@ export class AtorchDriver extends BaseDriver {
     const ack = await this.#px100Exchange(bytes, 'set');
     if (!ack) {
       this.px100.state = 'failed';
-      this.log?.event('Atorch: no PX100 acknowledgement (6F), the load settings are read only for this connection', { source: this.definition.id });
+      this.logEvent('Atorch: no PX100 acknowledgement (6F), the load settings are read only for this connection');
       throw new Error(msg('The load did not acknowledge the command, so the load settings are read only for this connection'));
     }
     const answer = await this.#px100Query(query);
@@ -581,7 +577,7 @@ export class AtorchDriver extends BaseDriver {
    */
   #makeReadOnly(id, reason) {
     this.readOnlyIds.add(id);
-    this.log?.event(`Atorch: ${id} is read only for this connection (${reason})`, { source: this.definition.id });
+    this.logEvent(`Atorch: ${id} is read only for this connection (${reason})`);
   }
 
   /**
@@ -614,13 +610,13 @@ export class AtorchDriver extends BaseDriver {
     const bytes = encodeCommand(this.deviceType, opcode, value);
     const d = describe(bytes);
     return this.channel.exclusive(async () => {
-      await this.#spacing();
+      await waitUntil(this.lastCommandAt + COMMAND_SPACING_MS);
       try {
         const frame = await this.channel.requestUnqueued(bytes, { match: isReplyFrame, timeout: REPLY_TIMEOUT_MS, retries: 0, name: d?.name, decode: d?.decode });
         return parseReply(frame);
       } catch (err) {
         if (!isTimeout(err)) throw err;
-        this.log?.warn(`Atorch: no reply to ${OP_NAMES[/** @type {keyof typeof OP_NAMES} */ (opcode)] ?? `opcode ${opcode}`}`, { source: this.definition.id });
+        this.logWarn(`Atorch: no reply to ${OP_NAMES[/** @type {keyof typeof OP_NAMES} */ (opcode)] ?? `opcode ${opcode}`}`);
         return null;
       } finally {
         this.lastCommandAt = Date.now();
@@ -640,7 +636,7 @@ export class AtorchDriver extends BaseDriver {
   #px100Exchange(bytes, kind) {
     const d = describe(bytes);
     return this.channel.exclusive(async () => {
-      await this.#spacing();
+      await waitUntil(this.lastCommandAt + COMMAND_SPACING_MS);
       this.px100Pending = kind;
       try {
         return await this.channel.requestUnqueued(bytes, {
@@ -652,7 +648,7 @@ export class AtorchDriver extends BaseDriver {
         });
       } catch (err) {
         if (!isTimeout(err)) throw err;
-        this.log?.warn(`Atorch: no answer to ${d?.name ?? 'PX100 request'}`, { source: this.definition.id });
+        this.logWarn(`Atorch: no answer to ${d?.name ?? 'PX100 request'}`);
         return null;
       } finally {
         this.px100Pending = null;
@@ -665,11 +661,6 @@ export class AtorchDriver extends BaseDriver {
   async #px100Query(query) {
     const frame = await this.#px100Exchange(px100Query(query), 'query');
     return frame ? parsePx100Reply(frame, query) : null;
-  }
-
-  async #spacing() {
-    const wait = this.lastCommandAt + COMMAND_SPACING_MS - Date.now();
-    if (wait > 0) await sleep(wait);
   }
 
   /**
@@ -708,7 +699,6 @@ export class AtorchDriver extends BaseDriver {
     for (const w of [...this.reportWaiters]) w.cancel();
     this.onDetect?.(null);
     this.offFrame?.();
-    this.channel.stop();
     super.dispose();
   }
 }
@@ -723,15 +713,7 @@ export class AtorchDriver extends BaseDriver {
  * is never required (missing on the J7-H). There is no serial profile yet: reading the SPP side
  * through Web Serial at 9600 baud was not tried by any source (spec 2.1, unverified).
  */
-const BLE_PROFILE = {
-  id: 'atorch-ffe0',
-  label: 'FFE0/FFE1',
-  service: 0xffe0,
-  notify: 0xffe1,
-  write: 0xffe1,
-  writeMode: /** @type {const} */ ('auto'),
-  chunkSize: 20,
-};
+const BLE_PROFILE = gattProfile('atorch-ffe0', 'FFE0/FFE1', [0xffe0, 0xffe1, 0xffe1], 'auto');
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const atorchDefinition = {

@@ -1,6 +1,7 @@
-import { FrameAssembler, crc16Modbus, sum8, hex, u16be, u16le, u32be, setU16be, setU16le } from '@ubms/transport';
-import { msg, alarm, SEVERITY_ORDER } from '@ubms/bms-core';
-import { alarmsFromBits, r, ymd } from '../common/util.js';
+import { FrameAssembler, sum8, hex, u16be, u32be, setU16be } from '@ubms/transport';
+import { msg, alarm } from '@ubms/bms-core';
+import { alarmsFromBits, asciiField, h2, h4, mostSevere, r, ymd } from '../common/util.js';
+import { createRequestAssembler, createResponseAssembler, modbusCrcOk, modbusRegisters } from '../common/modbus.js';
 
 /**
  * Daly BMS protocols, pure functions without I/O. Specification: docs/protocols/daly.md.
@@ -46,22 +47,6 @@ export function rtcBytes(date) {
 }
 
 /**
- * Printable ASCII of a field, stopping at NUL or 0xFF, trimmed (Modbus text registers).
- * @param {ArrayLike<number>} bytes
- * @param {number} [offset]
- * @param {number} [length]
- */
-export function asciiField(bytes, offset = 0, length = bytes.length - offset) {
-  let s = '';
-  for (let i = offset; i < offset + length && i < bytes.length; i++) {
-    const b = bytes[i];
-    if (b === 0x00 || b === 0xff) break;
-    if (b >= 0x20 && b < 0x7f) s += String.fromCharCode(b);
-  }
-  return s.trim();
-}
-
-/**
  * Raw characters of a classic text frame, kept as they are (spaces included); bytes outside
  * printable ASCII are dropped.
  * @param {ArrayLike<number>} bytes
@@ -70,23 +55,6 @@ function rawText(bytes) {
   let s = '';
   for (let i = 0; i < bytes.length; i++) if (bytes[i] >= 0x20 && bytes[i] < 0x7f) s += String.fromCharCode(bytes[i]);
   return s;
-}
-
-/**
- * Keep one alarm per id, the most severe one (a level 2 bit and its level 1 bit often fire
- * together).
- * @param {AlarmState[]} alarms
- * @returns {AlarmState[]}
- */
-export function mostSevere(alarms) {
-  /** @type {Map<string, AlarmState>} */
-  const best = new Map();
-  const rank = (/** @type {AlarmState} */ a) => /** @type {Record<string, number>} */ (SEVERITY_ORDER)[a.severity ?? 'warning'] ?? 9;
-  for (const a of alarms) {
-    const prev = best.get(a.id);
-    if (!prev || rank(a) < rank(prev)) best.set(a.id, a);
-  }
-  return [...best.values()];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -178,11 +146,6 @@ const CLASSIC_NAMES = Object.freeze({
   0xd9: 'Discharge MOSFET',
   0xda: 'Charge MOSFET',
 });
-
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-/** @param {number} v */
-const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /** RS485 board n (1..16) is addressed as `0x3F + n` (0x40 = board 1). @param {number} board */
 export const boardHostAddress = (board) => 0x3f + board;
@@ -647,9 +610,6 @@ export const MODBUS = Object.freeze({
   WRITE_MULTI: 0x10,
 });
 
-/** Largest Modbus frame: address, function, byte count, 255 data bytes, CRC. */
-export const MODBUS_MAX_FRAME = 5 + 255;
-
 /**
  * @typedef {'d2'|'p81'} ModbusFlavour
  */
@@ -668,118 +628,16 @@ export const modbusRequestAddress = (flavour, board = 1) => (flavour === 'd2' ? 
  */
 export const modbusResponseAddress = (flavour, board = 1) => (flavour === 'd2' ? MODBUS.D2 : MODBUS.RESPONSE_OFFSET + board);
 
-/**
- * Append the CRC-16/MODBUS, low byte first.
- * @param {ArrayLike<number>} bytes
- * @returns {Uint8Array}
- */
-export function withCrc(bytes) {
-  const f = new Uint8Array(bytes.length + 2);
-  f.set(bytes);
-  setU16le(f, bytes.length, crc16Modbus(f, 0, bytes.length));
-  return f;
-}
-
-/** @param {Uint8Array} frame */
-export const modbusCrcOk = (frame) => frame.length >= 4 && crc16Modbus(frame, 0, frame.length - 2) === u16le(frame, frame.length - 2);
-
-/**
- * Read holding registers (0x03).
- * @param {number} address
- * @param {number} start
- * @param {number} count
- */
-export const encodeModbusRead = (address, start, count) => withCrc([address, MODBUS.READ, start >> 8, start & 0xff, count >> 8, count & 0xff]);
-
-/**
- * Write single register (0x06); the response repeats the request.
- * @param {number} address
- * @param {number} register
- * @param {number} value u16
- */
-export const encodeModbusWrite = (address, register, value) =>
-  withCrc([address, MODBUS.WRITE, register >> 8, register & 0xff, (value >> 8) & 0xff, value & 0xff]);
-
-/**
- * Write multiple registers (0x10) the Daly way: NO byte count byte (spec 3.2).
- * @param {number} address
- * @param {number} start
- * @param {number[]} values u16 each
- */
-export function encodeModbusWriteMulti(address, start, values) {
-  const bytes = [address, MODBUS.WRITE_MULTI, start >> 8, start & 0xff, values.length >> 8, values.length & 0xff];
-  for (const v of values) bytes.push((v >> 8) & 0xff, v & 0xff);
-  return withCrc(bytes);
-}
-
-/**
- * Read response (device side, simulator and tests).
- * @param {number} address response address
- * @param {ArrayLike<number>} registers u16 values
- */
-export function encodeModbusReadResponse(address, registers) {
-  const bytes = [address, MODBUS.READ, (2 * registers.length) & 0xff];
-  for (let i = 0; i < registers.length; i++) bytes.push((registers[i] >> 8) & 0xff, registers[i] & 0xff);
-  return withCrc(bytes);
-}
-
-/**
- * Response to 0x06 (echo) or 0x10 (`addr 10 start count`), device side.
- * @param {number} address response address
- * @param {number} func 0x06 or 0x10
- * @param {number} register
- * @param {number} word value (0x06) or register count (0x10)
- */
-export const encodeModbusWriteResponse = (address, func, register, word) =>
-  withCrc([address, func, register >> 8, register & 0xff, (word >> 8) & 0xff, word & 0xff]);
-
 // ---------------------------------------------------------------------------------------------
 // DALY_MODBUS framing (spec 3.3)
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Length of a Modbus response at the start of `buf`: 0x03 -> 5 + byte count, 0x06 and 0x10 -> 8,
- * exceptions -> 5, other functions -> -1. With `expectedByteCount` a 0x03 header with another
- * byte count is rejected, so the tail of a cut-off reply is never taken for a new header
- * (spec 3.3 step 4).
- * @param {Uint8Array} buf
- * @param {number} [expectedByteCount]
- */
-export function modbusResponseLength(buf, expectedByteCount) {
-  if (buf.length < 2) return 0;
-  const fn = buf[1];
-  if (fn === MODBUS.READ) {
-    if (buf.length < 3) return 0;
-    if (buf[2] === 0) return -1;
-    if (expectedByteCount !== undefined && buf[2] !== expectedByteCount) return -1;
-    return 5 + buf[2];
-  }
-  if (fn === MODBUS.WRITE || fn === MODBUS.WRITE_MULTI) return 8;
-  if (fn & 0x80) return 5;
-  return -1;
-}
-
-/**
- * Length of a Modbus request (device side): 0x03 and 0x06 are 8 bytes, 0x10 carries 2 x count
- * data bytes without a byte count.
- * @param {Uint8Array} buf
- */
-export function modbusRequestLength(buf) {
-  if (buf.length < 2) return 0;
-  const fn = buf[1];
-  if (fn === MODBUS.READ || fn === MODBUS.WRITE) return 8;
-  if (fn === MODBUS.WRITE_MULTI) {
-    if (buf.length < 6) return 0;
-    const count = u16be(buf, 4);
-    return count >= 1 && count <= 123 ? 8 + 2 * count : -1;
-  }
-  return -1;
-}
-
-/**
  * Frame assembler for Modbus responses (host side). `addresses` are the response addresses to
  * sync on (0xD2 and `0x50 + board`); anything else, including AT text of the BLE module, is
- * skipped. Several replies in one notification are split; a bad CRC drops one byte.
+ * skipped. Several replies in one notification are split; a bad CRC drops one byte. With
+ * `expectedByteCount` a 0x03 header with another byte count is rejected, so the tail of a
+ * cut-off reply is never taken for a new header (spec 3.3 step 4).
  * @param {{
  *   onFrame: (frame: Uint8Array) => void,
  *   onDiscard?: (bytes: Uint8Array, reason: string) => void,
@@ -787,33 +645,14 @@ export function modbusRequestLength(buf) {
  *   expectedByteCount?: () => number | undefined,
  * }} opts
  */
-export function createModbusAssembler({ onFrame, onDiscard, addresses, expectedByteCount }) {
-  return new FrameAssembler({
-    sync: addresses.map((a) => [a]),
-    length: (buf) => modbusResponseLength(buf, expectedByteCount?.()),
-    validate: modbusCrcOk,
-    onFrame,
-    onDiscard,
-    maxLength: MODBUS_MAX_FRAME,
-    staleMs: 1000,
-  });
-}
+export const createModbusAssembler = (opts) => createResponseAssembler({ ...opts, staleMs: 1000 });
 
 /**
- * Frame assembler for Modbus requests (device side of the simulator).
+ * Frame assembler for Modbus requests (device side of the simulator); 0x10 carries no byte
+ * count (spec 3.2).
  * @param {{ onFrame: (frame: Uint8Array) => void, onDiscard?: (bytes: Uint8Array, reason: string) => void, addresses: number[] }} opts
  */
-export function createModbusRequestAssembler({ onFrame, onDiscard, addresses }) {
-  return new FrameAssembler({
-    sync: addresses.map((a) => [a]),
-    length: modbusRequestLength,
-    validate: modbusCrcOk,
-    onFrame,
-    onDiscard,
-    maxLength: 8 + 2 * 123,
-    staleMs: 1000,
-  });
-}
+export const createModbusRequestAssembler = (opts) => createRequestAssembler({ ...opts, byteCount: false, staleMs: 1000 });
 
 // ---------------------------------------------------------------------------------------------
 // DALY_MODBUS generic parsers
@@ -868,9 +707,7 @@ export function parseModbusResponse(frame) {
     const n = frame[2];
     out.byteCount = n;
     out.registerCount = n >> 1;
-    const end = Math.min(3 + n, frame.length - 2);
-    const regs = [];
-    for (let o = 3; o + 1 < end; o += 2) regs.push(u16be(frame, o));
+    const regs = modbusRegisters(frame, { clamp: true });
     out.registers = regs;
     if (regs.length === 1) out.value = regs[0];
   } else if (fn === MODBUS.WRITE) {
@@ -885,18 +722,6 @@ export function parseModbusResponse(frame) {
     out.exceptionCode = frame[2];
   }
   return out;
-}
-
-/**
- * Register values of a 0x03 response.
- * @param {Uint8Array} frame
- * @returns {number[]}
- */
-export function modbusRegisters(frame) {
-  const n = frame[2];
-  const regs = [];
-  for (let i = 0; i + 1 < n; i += 2) regs.push(u16be(frame, 3 + i));
-  return regs;
 }
 
 /**

@@ -1,6 +1,7 @@
 import { field, buildSchema, relation, msg } from '@ubms/bms-core';
 import { u16be, u32be, setU16be, setU32be } from '@ubms/transport';
-import { r } from '../common/util.js';
+import { r, ymd } from '../common/util.js';
+import { allOf } from '../common/validators.js';
 import { CMD, D2_BATTERY_TYPES, D2_REG, P81_REG, rtcText } from './protocol.js';
 
 /**
@@ -24,8 +25,7 @@ import { CMD, D2_BATTERY_TYPES, D2_REG, P81_REG, rtcText } from './protocol.js';
  * - `{ kind: 'register', register, words?, scale?, add?, codec? }` Modbus register (u16, or u32
  *   over two registers), written with function 0x06
  * - `{ kind: 'register-sum', registers, countRegister? }` (sum of the first n registers when
- *   `countRegister` holds n = 1..3), `{ kind: 'register-text', register, length }`,
- *   `{ kind: 'register-date', register }` Modbus read-only views
+ *   `countRegister` holds n = 1..3), `{ kind: 'register-date', register }` Modbus read-only views
  * - `{ kind: 'soc', register? }` state of charge: read from the live data, written with 0x21
  *   (classic) or to `register` (Modbus)
  * - `{ kind: 'switch', key, register? }` MOSFET or feature switch; the value is the state the BMS
@@ -58,16 +58,6 @@ const L1_NOT_ABOVE_L2 = msg('Level 1 must not be above level 2');
 const L2_NOT_ABOVE_L1 = msg('Level 2 must not exceed level 1');
 const L1_NOT_BELOW_L2 = msg('Level 1 must not be below level 2');
 
-/** @param {...((values: Record<string, any>) => string | null)} checks */
-function all(...checks) {
-  return (/** @type {Record<string, any>} */ values) => {
-    for (const c of checks) {
-      const e = c(values);
-      if (e) return e;
-    }
-    return null;
-  };
-}
 
 const CELL_V = { min: 1, max: 5 };
 const CELL_DIFF = { min: 0.001, max: 1.5 };
@@ -92,38 +82,38 @@ const VALIDATORS = {
   'pack.uv_alarm': relation('pack.uv_alarm', '<', 'pack.ov_alarm', LOW_BELOW_HIGH),
   'pack.ovp': relation('pack.ovp', '>', 'pack.uvp', HIGH_ABOVE_LOW),
   'pack.uvp': relation('pack.uvp', '<', 'pack.ovp', LOW_BELOW_HIGH),
-  'daly.charge_ot_alarm': all(
+  'daly.charge_ot_alarm': allOf(
     relation('daly.charge_ot_alarm', '>', 'daly.charge_ut_alarm', HIGH_ABOVE_LOW),
     relation('daly.charge_ot_alarm', '<=', 'charge.otp', L1_NOT_ABOVE_L2),
   ),
-  'charge.otp': all(relation('charge.otp', '>', 'charge.utp', HIGH_ABOVE_LOW), relation('charge.otp', '>=', 'daly.charge_ot_alarm', L2_NOT_BELOW_L1)),
-  'daly.charge_ut_alarm': all(
+  'charge.otp': allOf(relation('charge.otp', '>', 'charge.utp', HIGH_ABOVE_LOW), relation('charge.otp', '>=', 'daly.charge_ot_alarm', L2_NOT_BELOW_L1)),
+  'daly.charge_ut_alarm': allOf(
     relation('daly.charge_ut_alarm', '<', 'daly.charge_ot_alarm', LOW_BELOW_HIGH),
     relation('daly.charge_ut_alarm', '>=', 'charge.utp', L1_NOT_BELOW_L2),
   ),
-  'charge.utp': all(relation('charge.utp', '<', 'charge.otp', LOW_BELOW_HIGH), relation('charge.utp', '<=', 'daly.charge_ut_alarm', L2_NOT_ABOVE_L1)),
-  'daly.discharge_ot_alarm': all(
+  'charge.utp': allOf(relation('charge.utp', '<', 'charge.otp', LOW_BELOW_HIGH), relation('charge.utp', '<=', 'daly.charge_ut_alarm', L2_NOT_ABOVE_L1)),
+  'daly.discharge_ot_alarm': allOf(
     relation('daly.discharge_ot_alarm', '>', 'daly.discharge_ut_alarm', HIGH_ABOVE_LOW),
     relation('daly.discharge_ot_alarm', '<=', 'discharge.otp', L1_NOT_ABOVE_L2),
   ),
-  'discharge.otp': all(
+  'discharge.otp': allOf(
     relation('discharge.otp', '>', 'discharge.utp', HIGH_ABOVE_LOW),
     relation('discharge.otp', '>=', 'daly.discharge_ot_alarm', L2_NOT_BELOW_L1),
   ),
-  'daly.discharge_ut_alarm': all(
+  'daly.discharge_ut_alarm': allOf(
     relation('daly.discharge_ut_alarm', '<', 'daly.discharge_ot_alarm', LOW_BELOW_HIGH),
     relation('daly.discharge_ut_alarm', '>=', 'discharge.utp', L1_NOT_BELOW_L2),
   ),
-  'discharge.utp': all(
+  'discharge.utp': allOf(
     relation('discharge.utp', '<', 'discharge.otp', LOW_BELOW_HIGH),
     relation('discharge.utp', '<=', 'daly.discharge_ut_alarm', L2_NOT_ABOVE_L1),
   ),
-  'daly.soc_high_alarm': all(
+  'daly.soc_high_alarm': allOf(
     relation('daly.soc_high_alarm', '>', 'soc.low_alarm', HIGH_ABOVE_LOW),
     relation('daly.soc_high_alarm', '<=', 'daly.soc_high_protection', L1_NOT_ABOVE_L2),
   ),
   'daly.soc_high_protection': relation('daly.soc_high_protection', '>=', 'daly.soc_high_alarm', L2_NOT_BELOW_L1),
-  'soc.low_alarm': all(relation('soc.low_alarm', '<', 'daly.soc_high_alarm', LOW_BELOW_HIGH), relation('soc.low_alarm', '>=', 'daly.soc_low_protection', L1_NOT_BELOW_L2)),
+  'soc.low_alarm': allOf(relation('soc.low_alarm', '<', 'daly.soc_high_alarm', LOW_BELOW_HIGH), relation('soc.low_alarm', '>=', 'daly.soc_low_protection', L1_NOT_BELOW_L2)),
   'daly.soc_low_protection': relation('daly.soc_low_protection', '<=', 'soc.low_alarm', L2_NOT_ABOVE_L1),
 };
 
@@ -389,7 +379,7 @@ export function groupRaw(meta, data) {
  * @param {number} raw
  * @param {number} [decimals]
  */
-export function rawToValue(meta, raw, decimals = 3) {
+function rawToValue(meta, raw, decimals = 3) {
   if (meta.codec === 'charge-current' || meta.codec === 'discharge-current') {
     // The stored sign is not reliable (spec 7.3): show the magnitude.
     return r(Math.abs(raw - 30000) / 10, 1);
@@ -403,7 +393,7 @@ export function rawToValue(meta, raw, decimals = 3) {
  * @param {NumericMeta} meta
  * @param {number} value
  */
-export function valueToRaw(meta, value) {
+function valueToRaw(meta, value) {
   if (meta.codec === 'charge-current') return 30000 - Math.round(value * 10);
   if (meta.codec === 'discharge-current') return 30000 + Math.round(value * 10);
   return Math.round((value - (meta.add ?? 0)) / (meta.scale ?? 1));
@@ -441,7 +431,7 @@ export function decodeClassicSettings(schema, groups) {
       const data = meta.cmd !== undefined ? groups.get(meta.cmd) : undefined;
       if (meta.kind === 'group' && data) values[f.id] = rawToValue(meta, groupRaw(meta, data), f.decimals ?? 3);
       else if (meta.kind === 'group-sum' && data) values[f.id] = meta.offsets.reduce((/** @type {number} */ s, /** @type {number} */ o) => s + data[o], 0);
-      else if (meta.kind === 'group-date' && data) values[f.id] = `${2000 + data[meta.offset]}-${String(data[meta.offset + 1]).padStart(2, '0')}-${String(data[meta.offset + 2]).padStart(2, '0')}`;
+      else if (meta.kind === 'group-date' && data) values[f.id] = ymd(2000 + data[meta.offset], data[meta.offset + 1], data[meta.offset + 2]);
       else if (meta.kind === 'group-text' && data) values[f.id] = asciiTrim(data);
       else if (meta.kind === 'rtc') {
         const rtc = groups.get(CMD.RTC);
@@ -701,7 +691,7 @@ export function buildP81Schema() {
  * @param {{ register: number, words?: number }} meta
  * @param {Map<number, number>} regs
  */
-export function registerRaw(meta, regs) {
+function registerRaw(meta, regs) {
   const hi = regs.get(meta.register);
   if (hi === undefined) return undefined;
   if (meta.words !== 2) return hi;
@@ -744,30 +734,12 @@ export function decodeRegisterSettings(schema, regs) {
         const used = boards !== undefined && boards >= 1 && boards <= meta.registers.length ? meta.registers.slice(0, boards) : meta.registers;
         const parts = used.map((/** @type {number} */ a) => regs.get(a));
         if (parts.every((/** @type {number | undefined} */ v) => v !== undefined)) values[f.id] = parts.reduce((/** @type {number} */ s, /** @type {number} */ v) => s + v, 0);
-      } else if (meta.kind === 'register-text') {
-        const bytes = [];
-        for (let i = 0; i < meta.length / 2; i++) {
-          const v = regs.get(meta.register + i);
-          if (v === undefined) break;
-          bytes.push(v >> 8, v & 0xff);
-        }
-        if (bytes.length === meta.length) values[f.id] = asciiTrim(Uint8Array.from(bytes));
       } else if (meta.kind === 'register-date') {
         const a = regs.get(meta.register);
         const b = regs.get(meta.register + 1);
-        if (a !== undefined && b !== undefined) values[f.id] = `${2000 + (a >> 8)}-${String(a & 0xff).padStart(2, '0')}-${String(b >> 8).padStart(2, '0')}`;
+        if (a !== undefined && b !== undefined) values[f.id] = ymd(2000 + (a >> 8), a & 0xff, b >> 8);
       }
     }
   }
   return values;
-}
-
-/**
- * Store a block of register values into a register image.
- * @param {Map<number, number>} regs
- * @param {number} start
- * @param {number[]} values
- */
-export function storeRegisters(regs, start, values) {
-  values.forEach((v, i) => regs.set(start + i, v));
 }

@@ -29,19 +29,6 @@ import { jbdUpRs485Definition } from './up-driver.js';
  */
 export const jbdDrivers = [jbdDefinition, jbdUpRs485Definition];
 
-export {
-  JBD_BLE_PROFILES,
-  JBD_NAME_PATTERNS,
-  JBD_NAME_PREFIXES,
-  JBD_VENDOR,
-  JbdDriver,
-  JbdStatusError,
-  basicAlarms,
-  basicInfo,
-  basicSnapshot,
-  counterExtras,
-  jbdDefinition,
-} from './driver.js';
-export { JbdUpDriver, jbdUpRs485Definition, upAlarms, upInfo, upSnapshot } from './up-driver.js';
+export { JbdDriver, basicSnapshot, jbdDefinition } from './driver.js';
+export { JbdUpDriver, jbdUpRs485Definition, upSnapshot } from './up-driver.js';
 export { createJbdSimulator, createJbdUpSimulator } from './simulator.js';
-export { buildJbdSchema } from './settings.js';

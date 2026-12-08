@@ -1,5 +1,5 @@
 import { FrameAssembler, hex } from '@ubms/transport';
-import { r } from '../common/util.js';
+import { h2, r, z } from '../common/util.js';
 
 /**
  * JBD (Jiabaida) smart BMS "DD A5" protocol and the "FF AA" commands of the newer Bluetooth
@@ -94,17 +94,17 @@ export const MAX_FRAME = 262;
 /** Offset of degrees C in the 0.1 K temperature encoding (spec 0, 9.7). */
 export const KELVIN_OFFSET = 2731;
 
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-/** @param {ArrayLike<number>} b @param {number} i */
-const u16 = (b, i) => ((b[i] << 8) | b[i + 1]) >>> 0;
+/**
+ * Big endian u16 without a bounds check (missing bytes read as 0), shared with up.js.
+ * @param {ArrayLike<number>} b
+ * @param {number} i
+ */
+export const u16 = (b, i) => ((b[i] << 8) | b[i + 1]) >>> 0;
 /** @param {ArrayLike<number>} b @param {number} i */
 const s16 = (b, i) => {
   const v = u16(b, i);
   return v & 0x8000 ? v - 0x10000 : v;
 };
-/** @param {number} v */
-const z = (v) => (v === 0 ? 0 : v);
 /** @param {ArrayLike<number>} bytes */
 const latin1 = (bytes) => {
   let s = '';

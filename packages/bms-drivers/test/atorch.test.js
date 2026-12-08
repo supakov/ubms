@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { ProtocolLog, createLinkPair, fromHex, hex, concat } from '@ubms/transport';
 import { BmsSession, DriverRegistry, fieldMap } from '@ubms/bms-core';
 import * as P from '../src/atorch/protocol.js';
@@ -18,14 +17,10 @@ import {
   NAME_PATTERN,
   reportSnapshot,
 } from '../src/atorch/index.js';
+import { loadVectors, vectorLookup, waitFor } from './helpers.js';
 
-const vectors = JSON.parse(readFileSync(new URL('./vectors/atorch.json', import.meta.url), 'utf8'));
-/** @param {string} id */
-const vector = (id) => {
-  const v = vectors.find((/** @type {any} */ x) => x.id === id);
-  assert.ok(v, `vector ${id} exists`);
-  return v;
-};
+const vectors = loadVectors('atorch');
+const vector = vectorLookup(vectors);
 /** @param {string} id */
 const bytesOf = (id) => fromHex(vector(id).hex);
 
@@ -45,16 +40,8 @@ function assertFields(actual, expected, id) {
   }
 }
 
-/** @param {() => any} fn @param {number} [timeout] */
-async function until(fn, timeout = 4000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const v = fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('condition not met in time');
-}
+/** waitFor with this file's timing: 4 s, checked every 10 ms. @param {() => any} fn @param {number} [timeout] */
+const until = (fn, timeout = 4000) => waitFor(fn, timeout, 10);
 
 /** Frames out of a host assembler. @param {Partial<Parameters<typeof P.createHostAssembler>[0]>} [opts] */
 function hostAssembler(opts = {}) {

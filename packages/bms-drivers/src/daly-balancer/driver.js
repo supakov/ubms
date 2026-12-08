@@ -1,5 +1,9 @@
-import { BaseDriver, fieldMap, msg } from '@ubms/bms-core';
-import { FrameChannel, equals, sleep, u16be } from '@ubms/transport';
+import { fieldMap, msg } from '@ubms/bms-core';
+import { FrameChannel, equals, u16be } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { clamp, compact, errorText, h4, isSerialLink, isTimeout, orNoAnswer, waitUntil } from '../common/util.js';
 import {
   BLOCK,
   FN,
@@ -63,17 +67,8 @@ const STATE_LABELS = {
   balancing: msg('Balancing now'),
 };
 
-/** Labels of temperature slots 2..8 (literal for the translation checker). */
-const TEMP_LABELS = [
-  msg('Board temperature'),
-  msg('Temperature 2'),
-  msg('Temperature 3'),
-  msg('Temperature 4'),
-  msg('Temperature 5'),
-  msg('Temperature 6'),
-  msg('Temperature 7'),
-  msg('Temperature 8'),
-];
+/** Labels of the temperature slots: the board sensor, then Temperature 2..8. */
+const SLOT_LABELS = [msg('Board temperature'), ...TEMP_LABELS.slice(1, 8)];
 
 /**
  * Timing per link kind (spec 4.2 step 6): BLE replies came 63 to 501 ms after the request, so
@@ -102,31 +97,12 @@ const OPTIONAL_SKIP_POLLS = 15;
 const MAX_TEMPERATURE = 150;
 
 /** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {unknown} err */
 const isRejected = (err) => /** @type {any} */ (err)?.code === 'REJECTED';
 /** Error of an exception reply (function with bit 7 set, spec 3.5 step 1). */
 function rejectedError() {
   const err = new Error(REJECTED);
   /** @type {any} */ (err).code = 'REJECTED';
   return err;
-}
-/** @param {import('@ubms/transport').Link} link */
-const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
-/**
- * Drop undefined properties.
- * @template {Record<string, any>} T
- * @param {T} o
- * @returns {T}
- */
-function compact(o) {
-  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
-  return o;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -142,9 +118,9 @@ function compact(o) {
 function temperatures(temps) {
   /** @type {TemperatureReading[]} */
   const out = [];
-  temps.slice(0, TEMP_LABELS.length).forEach((value, i) => {
+  temps.slice(0, SLOT_LABELS.length).forEach((value, i) => {
     if (!Number.isFinite(value) || value > MAX_TEMPERATURE) return;
-    out.push(i === 0 ? { id: 'board', label: TEMP_LABELS[0], value, kind: 'board' } : { id: `t${i + 1}`, label: TEMP_LABELS[i], value, kind: 'other' });
+    out.push(i === 0 ? { id: 'board', label: SLOT_LABELS[0], value, kind: 'board' } : { id: `t${i + 1}`, label: SLOT_LABELS[i], value, kind: 'other' });
   });
   return out;
 }
@@ -226,7 +202,7 @@ export function balancerInfo({ version = null, switchBlock = null, status = null
 // Driver
 // ---------------------------------------------------------------------------------------------
 
-export class DalyBalancerDriver extends BaseDriver {
+export class DalyBalancerDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -267,16 +243,6 @@ export class DalyBalancerDriver extends BaseDriver {
     return { settings: true, writeSettings: true, streaming: false, pollIntervalMs: 2000, minPollIntervalMs: 1000 };
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
-  async #gap() {
-    const last = Math.max(this.lastIoAt, this.channel.lastFrameAt);
-    const wait = last + this.timing.gap - Date.now();
-    if (wait > 0) await sleep(wait);
-  }
-
   /**
    * One request and its reply, one request in flight (spec 4.2 step 6, 12 item 6). Pending input
    * is discarded before every attempt, so a late reply of a timed-out request cannot complete a
@@ -289,14 +255,15 @@ export class DalyBalancerDriver extends BaseDriver {
     const d = describe(bytes, { direction: 'tx' });
     let lastErr;
     for (let attempt = 0; attempt <= retries; attempt++) {
-      await this.#gap();
+      // The gap after the last request or received frame, whichever is later.
+      await waitUntil(Math.max(this.lastIoAt, this.channel.lastFrameAt) + this.timing.gap);
       this.channel.assembler.reset();
       try {
         return await this.channel.requestUnqueued(bytes, { match, timeout, retries: 0, name: d?.name, decode: d?.decode });
       } catch (err) {
         lastErr = err;
         if (!isTimeout(err)) throw err;
-        if (attempt < retries) this.log?.warn(`No reply to ${d?.name ?? 'request'}, retrying (${attempt + 1}/${retries})`, { source: this.definition.id });
+        if (attempt < retries) this.logWarn(`No reply to ${d?.name ?? 'request'}, retrying (${attempt + 1}/${retries})`);
       } finally {
         this.lastIoAt = Date.now();
       }
@@ -316,7 +283,7 @@ export class DalyBalancerDriver extends BaseDriver {
     try {
       const frame = await this.#request(encodeRead(start, count), (f) => (f[1] === FN.READ && f[2] === 2 * count) || f[1] === (FN.READ | 0x80), opts);
       if (frame[1] & 0x80) {
-        this.log?.warn(`Daly balancer: exception ${frame[2]} for registers from 0x${start.toString(16).toUpperCase().padStart(4, '0')}`, { source: this.definition.id });
+        this.logWarn(`Daly balancer: exception ${frame[2]} for registers from ${h4(start)}`);
         throw rejectedError();
       }
       return frame;
@@ -351,7 +318,7 @@ export class DalyBalancerDriver extends BaseDriver {
       if (!isTimeout(err) && !isRejected(err)) throw err;
       if (++state.failures >= OPTIONAL_FAILURES) {
         state.skip = OPTIONAL_SKIP_POLLS;
-        this.log?.warn(`Daly balancer: no usable reply to the ${key} block ${state.failures} times in a row, skipped for the next ${OPTIONAL_SKIP_POLLS} polls`, { source: this.definition.id });
+        this.logWarn(`Daly balancer: no usable reply to the ${key} block ${state.failures} times in a row, skipped for the next ${OPTIONAL_SKIP_POLLS} polls`);
       }
       return null;
     }
@@ -380,7 +347,7 @@ export class DalyBalancerDriver extends BaseDriver {
       try {
         st = parseStatus(await this.#read(BLOCK.STATUS, { timeout: perTry, retries: 1 }));
       } catch (err) {
-        if (!isTimeout(err)) this.log?.warn(`Daly balancer probe: ${errorText(err)}`, { source: this.definition.id });
+        if (!isTimeout(err)) this.logWarn(`Daly balancer probe: ${errorText(err)}`);
         return null;
       }
       const problem = statusProblem(st, { strict: true });
@@ -403,7 +370,7 @@ export class DalyBalancerDriver extends BaseDriver {
         confidence = 1;
       } catch (err) {
         if (!isTimeout(err) && !isRejected(err)) {
-          this.log?.warn(`Daly balancer probe: ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`Daly balancer probe: ${errorText(err)}`);
           return null;
         }
         this.log?.event('Daly balancer probe: no settings reply, detected by the status signature only');
@@ -426,17 +393,11 @@ export class DalyBalancerDriver extends BaseDriver {
   async poll() {
     const snap = await this.channel.exclusive(async () => {
       /** @type {Record<string, any>} */
-      let st;
-      try {
-        st = parseStatus(await this.#read(this.serial ? BLOCK.STATUS_80 : BLOCK.STATUS, { retries: 1 }));
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+      const st = parseStatus(await orNoAnswer(this.#read(this.serial ? BLOCK.STATUS_80 : BLOCK.STATUS, { retries: 1 }), NO_ANSWER));
       const problem = statusProblem(st);
       if (problem) {
         // The detail goes to the protocol log; the error text reaches the user and is translated.
-        this.log?.warn(`Daly balancer status ignored, implausible ${problem}`, { source: this.definition.id });
+        this.logWarn(`Daly balancer status ignored, implausible ${problem}`);
         throw new Error(IMPLAUSIBLE);
       }
       this.status = st;
@@ -455,7 +416,7 @@ export class DalyBalancerDriver extends BaseDriver {
       try {
         version = parseVersion(await this.#read(BLOCK.VERSION));
       } catch (err) {
-        this.log?.warn(`Daly balancer device info: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`Daly balancer device info: ${errorText(err)}`);
       }
       return balancerInfo({ version, switchBlock: this.switchBlock, status: this.status });
     });
@@ -464,12 +425,7 @@ export class DalyBalancerDriver extends BaseDriver {
 
   async readSettings() {
     return this.channel.exclusive(async () => {
-      try {
-        this.settings = parseSettings(await this.#read(BLOCK.SETTINGS, { retries: 1 }));
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+      this.settings = parseSettings(await orNoAnswer(this.#read(BLOCK.SETTINGS, { retries: 1 }), NO_ANSWER));
       /** @type {Record<string, any> | null} */
       let sw = null;
       try {
@@ -479,7 +435,7 @@ export class DalyBalancerDriver extends BaseDriver {
       } catch (err) {
         // A lost or rejected switch read costs only the switch: the settings block was read.
         if (!isTimeout(err) && !isRejected(err)) throw err;
-        this.log?.warn('Daly balancer: no switch block reply to the settings read, the balancer switch is not shown', { source: this.definition.id });
+        this.logWarn('Daly balancer: no switch block reply to the settings read, the balancer switch is not shown');
       }
       return decodeBalancerSettings(this.schema, { settings: this.settings, switchBlock: sw });
     });
@@ -516,30 +472,23 @@ export class DalyBalancerDriver extends BaseDriver {
       try {
         const echo = await this.#request(req, match);
         if (echo[1] & 0x80) {
-          this.log?.warn(`Daly balancer: exception ${echo[2]} for the write of ${value} to 0x${register.toString(16).toUpperCase().padStart(4, '0')}`, { source: this.definition.id });
+          this.logWarn(`Daly balancer: exception ${echo[2]} for the write of ${value} to ${h4(register)}`);
           throw rejectedError();
         }
         if (!equals(echo, req)) {
-          this.log?.warn(`Daly balancer: wrote ${value} to 0x${register.toString(16).toUpperCase()}, the echo carries ${u16be(echo, 4)}`, { source: this.definition.id });
+          this.logWarn(`Daly balancer: wrote ${value} to 0x${register.toString(16).toUpperCase()}, the echo carries ${u16be(echo, 4)}`);
           throw new Error(NOT_APPLIED);
         }
         return;
       } catch (err) {
         if (!isTimeout(err)) throw err;
       }
-      /** @type {number} */
-      let now;
-      try {
-        now = await this.#readBack(register);
-      } catch (err) {
-        if (isTimeout(err)) throw new Error(NO_ANSWER);
-        throw err;
-      }
+      const now = await orNoAnswer(this.#readBack(register), NO_ANSWER);
       if (now === value) {
-        this.log?.warn('Daly balancer: no valid write echo, the read-back shows the new value', { source: this.definition.id });
+        this.logWarn('Daly balancer: no valid write echo, the read-back shows the new value');
         return;
       }
-      if (attempt === 0) this.log?.warn('Daly balancer: no valid write echo and the old value is still set, writing once more', { source: this.definition.id });
+      if (attempt === 0) this.logWarn('Daly balancer: no valid write echo and the old value is still set, writing once more');
     }
     throw new Error(NOT_APPLIED);
   }
@@ -549,9 +498,7 @@ export class DalyBalancerDriver extends BaseDriver {
    * @param {any} value engineering units
    */
   async writeSetting(id, value) {
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
-    if (f.readOnly || f.meta?.kind !== 'register' || !WRITABLE_REGISTERS.includes(f.meta.register)) throw new Error(msg('This value is read only'));
+    const f = this.writableField(id, (field) => field.meta?.kind !== 'register' || !WRITABLE_REGISTERS.includes(field.meta.register));
     // The schema range is checked here too (rawSettingValue), not only by the session: values
     // outside it have an undocumented effect (a 0 s sleep time, spec 7.3), so no caller may send them.
     const raw = rawSettingValue(f, value);
@@ -559,11 +506,6 @@ export class DalyBalancerDriver extends BaseDriver {
     await this.channel.exclusive(() => this.#write(f.meta.register, raw));
     // The next snapshot shows the new switch state even if its block read is lost.
     if (f.meta.register === REG.SWITCH && this.switchBlock) this.switchBlock = { ...this.switchBlock, balancerSwitchRaw: raw, balancerSwitch: raw === 1 };
-  }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
   }
 }
 
@@ -578,15 +520,7 @@ export class DalyBalancerDriver extends BaseDriver {
  * left out on purpose: it was never seen on a balancer module, and it would send D2 frames to JBD
  * BMSes, which use FF00 (spec 11.1 step 2).
  */
-const BLE_PROFILE = {
-  id: 'daly-balancer-fff0',
-  label: 'FFF0 (FFF1/FFF2)',
-  service: 0xfff0,
-  notify: 0xfff1,
-  write: 0xfff2,
-  writeMode: /** @type {const} */ ('prefer-without-response'),
-  chunkSize: 20,
-};
+const BLE_PROFILE = gattProfile('daly-balancer-fff0', 'FFF0 (FFF1/FFF2)', [0xfff0, 0xfff1, 0xfff2], 'prefer-without-response');
 
 /** @type {import('../index.js').DriverDefinitionWithDemo} */
 export const dalyBalancerDefinition = {
@@ -610,16 +544,7 @@ export const dalyBalancerDefinition = {
     },
     serial: {
       // UART port at 9600 8N1 (spec 2.2). The RS485 port is untested with D2 (unverified).
-      profiles: [
-        {
-          id: 'daly-balancer-uart-9600',
-          label: 'UART 9600 8N1',
-          baudRate: 9600,
-          dataBits: /** @type {const} */ (8),
-          stopBits: /** @type {const} */ (1),
-          parity: /** @type {const} */ ('none'),
-        },
-      ],
+      profiles: [serialProfile('daly-balancer-uart-9600', 'UART 9600 8N1', 9600)],
       note: msg(
         'UART port of the balancer (where the Bluetooth module plugs in) at 9600 baud. Its TX line is open collector and needs a pull-up to 3.3 V; ground is the most negative cell of the string. The RS485 port is not tested.',
       ),

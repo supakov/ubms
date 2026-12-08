@@ -1,5 +1,9 @@
-import { BaseDriver, alarm, fieldMap, msg } from '@ubms/bms-core';
+import { alarm, fieldMap, msg } from '@ubms/bms-core';
 import { FrameChannel, sleep } from '@ubms/transport';
+import { ChannelDriver } from '../common/channel-driver.js';
+import { TEMP_LABELS } from '../common/labels.js';
+import { gattProfile, serialProfile } from '../common/links.js';
+import { clamp, errorText, h2, isSerialLink, isTimeout, waitUntil } from '../common/util.js';
 import {
   APP_KEY_RESULT,
   FFAA,
@@ -35,7 +39,7 @@ import {
   parseHardwareVersion,
   parseMac,
 } from './protocol.js';
-import { OPTIONAL_REGISTERS, SETTINGS_REGISTERS, buildJbdSchema, decodeJbdSettings, encodeFieldValue, normaliseLocal } from './settings.js';
+import { OPTIONAL_REGISTERS, SETTINGS_REGISTERS, buildJbdSchema, decodeJbdSettings, encodeFieldValue, normaliseLocal, word } from './settings.js';
 import { createJbdSimulator } from './simulator.js';
 
 /**
@@ -59,26 +63,6 @@ import { createJbdSimulator } from './simulator.js';
  */
 
 export const JBD_VENDOR = 'JBD (Jiabaida)';
-
-/** Labels of the NTC probes (literal for the translation checker). */
-const TEMP_LABELS = [
-  msg('Temperature 1'),
-  msg('Temperature 2'),
-  msg('Temperature 3'),
-  msg('Temperature 4'),
-  msg('Temperature 5'),
-  msg('Temperature 6'),
-  msg('Temperature 7'),
-  msg('Temperature 8'),
-  msg('Temperature 9'),
-  msg('Temperature 10'),
-  msg('Temperature 11'),
-  msg('Temperature 12'),
-  msg('Temperature 13'),
-  msg('Temperature 14'),
-  msg('Temperature 15'),
-  msg('Temperature 16'),
-];
 
 /** Labels and severities of the driver specific and the disputed protection bits (spec 9.1). */
 const ALARM_OVERRIDES = {
@@ -112,21 +96,8 @@ const LOGIN_FAILED = msg('The Bluetooth module rejected the login. Check the mod
 const LOGIN_SILENT = msg('The Bluetooth module did not answer the login. Try again.');
 const DAREN_UNSUPPORTED = msg('Daren clones are not documented for settings, switches or actions, so ubms only monitors them');
 
-/** @param {unknown} err */
-const errorText = (err) => (err instanceof Error ? err.message : String(err));
-/** @param {unknown} err */
-const isTimeout = (err) => /** @type {any} */ (err)?.code === 'TIMEOUT';
-/** @param {number} v @param {number} lo @param {number} hi */
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-/** @param {any} link */
-const isSerialLink = (link) => /serial/.test(link?.kind ?? '');
-/** @param {Uint8Array} d */
-const word = (d) => ((d[0] << 8) | d[1]) >>> 0;
-/** @param {number} v */
-const h2 = (v) => `0x${v.toString(16).toUpperCase().padStart(2, '0')}`;
-
 /** Error for a DD answer with a status other than 0 (spec 3.4). */
-export class JbdStatusError extends Error {
+class JbdStatusError extends Error {
   /**
    * @param {number} register
    * @param {number} status
@@ -178,7 +149,7 @@ const SOFT_LOCK = 0x1000;
  * @param {Record<string, any>} b parsed 0x03 (parseBasic)
  * @returns {AlarmState[]}
  */
-export function basicAlarms(b) {
+function basicAlarms(b) {
   /** @type {AlarmState[]} */
   const out = [];
   for (let bit = 0; bit < 16; bit++) {
@@ -251,7 +222,7 @@ export function basicSnapshot(b, { cells = null, balanceSwitch, cellCountMismatc
  * @param {{ model?: string, protocol?: string, variant?: string }} [opts]
  * @returns {DeviceInfo}
  */
-export function basicInfo(b, { model, protocol, variant } = {}) {
+function basicInfo(b, { model, protocol, variant } = {}) {
   /** @type {DeviceInfo} */
   const info = {
     vendor: JBD_VENDOR,
@@ -288,7 +259,7 @@ const COUNTER_LABELS = {
  * @param {{ errorCounts: Record<string, number>, restartCount?: number }} c
  * @returns {Record<string, ExtraValue>}
  */
-export function counterExtras(c) {
+function counterExtras(c) {
   /** @type {Record<string, ExtraValue>} */
   const extra = {};
   for (const [k, v] of Object.entries(c.errorCounts)) {
@@ -304,7 +275,7 @@ export function counterExtras(c) {
 // Driver
 // ---------------------------------------------------------------------------------------------
 
-export class JbdDriver extends BaseDriver {
+export class JbdDriver extends ChannelDriver {
   /**
    * @param {DriverDefinition} definition
    * @param {DriverContext} ctx
@@ -375,17 +346,6 @@ export class JbdDriver extends BaseDriver {
     this.fields = fieldMap(this.schema);
   }
 
-  getSettingsSchema() {
-    return this.schema;
-  }
-
-  /** Wait the gap after the last exchange (serial, spec 2.2). */
-  async #gap() {
-    if (!this.timing.gap) return;
-    const idle = Date.now() - this.lastIoAt;
-    if (idle < this.timing.gap) await sleep(this.timing.gap - idle);
-  }
-
   /**
    * Request with one DD answer for the register. Only call inside `channel.exclusive`. Echoed
    * requests are ignored (byte 1 is the operation). Answers can arrive seconds late (spec 3.5), so
@@ -397,7 +357,8 @@ export class JbdDriver extends BaseDriver {
    * @param {{ timeout?: number, retries?: number, expectData?: boolean }} [opts]
    */
   async #request(bytes, register, { timeout = this.timing.timeout, retries = this.timing.retries, expectData = false } = {}) {
-    await this.#gap();
+    // The gap after the last exchange (serial, spec 2.2).
+    await waitUntil(this.lastIoAt + this.timing.gap);
     const d = describe(bytes);
     try {
       return await this.channel.requestUnqueued(bytes, {
@@ -457,7 +418,7 @@ export class JbdDriver extends BaseDriver {
     const data = await this.#readData(REG.BASIC, opts);
     const problem = basicProblem(data, { strict: false });
     if (problem) {
-      this.log?.warn(`JBD 0x03 answer ignored, implausible ${problem}`, { source: this.definition.id });
+      this.logWarn(`JBD 0x03 answer ignored, implausible ${problem}`);
       const err = new Error(IMPLAUSIBLE);
       /** @type {any} */ (err).code = 'IMPLAUSIBLE';
       throw err;
@@ -542,7 +503,7 @@ export class JbdDriver extends BaseDriver {
       this.loginTimeouts = 0;
       this.loginSkip = 0;
       this.#rebuildSchema();
-      this.log?.event('JBD Bluetooth module login accepted', { source: this.definition.id });
+      this.logEvent('JBD Bluetooth module login accepted');
       return true;
     }
     if (outcome === 'rejected') {
@@ -556,7 +517,7 @@ export class JbdDriver extends BaseDriver {
       this.loginSkip = Math.min(this.loginTimeouts - 1, 4);
     }
     this.#rebuildSchema();
-    this.log?.warn(`JBD Bluetooth module login failed (${outcome})`, { source: this.definition.id });
+    this.logWarn(`JBD Bluetooth module login failed (${outcome})`);
     return false;
   }
 
@@ -583,7 +544,7 @@ export class JbdDriver extends BaseDriver {
       try {
         await this.#readBasic({ timeout, retries: 1 });
       } catch (err) {
-        this.log?.warn(`JBD module login accepted, but no 0x03 answer: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`JBD module login accepted, but no 0x03 answer: ${errorText(err)}`);
         outcome = 'silent';
       }
     }
@@ -621,7 +582,7 @@ export class JbdDriver extends BaseDriver {
           // One report only ([SY] issue 245): a loopback bridge would echo too, so the echo counts
           // only for JBD, Liontron and serial number names (spec 11.2 step 4, unverified).
           if (!this.#echoFromJbdName()) {
-            this.log?.event('JBD app key echoed by a device without a JBD name: not taken as JBD', { source: this.definition.id });
+            this.logEvent('JBD app key echoed by a device without a JBD name: not taken as JBD');
             return null;
           }
           this.#loginResult('echo', '');
@@ -649,7 +610,7 @@ export class JbdDriver extends BaseDriver {
       this.setVariant(variant);
       this.#rebuildSchema();
       if (this.lock) {
-        this.log?.event(`JBD Bluetooth module locked (${this.lock})`, { source: this.definition.id });
+        this.logEvent(`JBD Bluetooth module locked (${this.lock})`);
         const info = { vendor: JBD_VENDOR, protocol: this.definition.protocol, model: this.link?.name };
         this.publishInfo(info);
         return { variant, confidence: 0.6, info, locked: true };
@@ -657,9 +618,7 @@ export class JbdDriver extends BaseDriver {
       const basic = /** @type {Record<string, any>} */ (b);
       const info = basicInfo(basic, { protocol: this.definition.protocol, variant });
       this.publishInfo(info);
-      this.log?.event(`JBD BMS: ${basic.cellCount} cells, ${basic.ntcCount} NTC, software ${basic.softwareVersion}${basic.extension ? ', V11 tail' : ''}${basic.unit100mA ? ', 100 mA units' : ''}`, {
-        source: this.definition.id,
-      });
+      this.logEvent(`JBD BMS: ${basic.cellCount} cells, ${basic.ntcCount} NTC, software ${basic.softwareVersion}${basic.extension ? ', V11 tail' : ''}${basic.unit100mA ? ', 100 mA units' : ''}`);
       return { variant, confidence: 1, info };
     });
   }
@@ -669,7 +628,7 @@ export class JbdDriver extends BaseDriver {
     try {
       return await this.#readBasic({ timeout: perTry, retries: 1 });
     } catch (err) {
-      if (!isTimeout(err) && /** @type {any} */ (err)?.code !== 'IMPLAUSIBLE' && /** @type {any} */ (err)?.code !== 'STATUS') this.log?.warn(errorText(err), { source: this.definition.id });
+      if (!isTimeout(err) && /** @type {any} */ (err)?.code !== 'IMPLAUSIBLE' && /** @type {any} */ (err)?.code !== 'STATUS') this.logWarn(errorText(err));
       return null;
     }
   }
@@ -703,7 +662,7 @@ export class JbdDriver extends BaseDriver {
         this.cells = cells;
         this.cellsAt = Date.now();
       } catch (err) {
-        this.log?.warn(`JBD cell voltages: ${errorText(err)}`, { source: this.definition.id });
+        this.logWarn(`JBD cell voltages: ${errorText(err)}`);
         // Keep the previous voltages for a short while instead of an empty cell view.
         if (this.cells && Date.now() - this.cellsAt < 10000) cells = this.cells;
       }
@@ -734,7 +693,7 @@ export class JbdDriver extends BaseDriver {
               this.setVariant(VARIANT.DAREN);
               this.#rebuildSchema();
             }
-          } else this.log?.warn(`JBD hardware version: ${errorText(err)}`, { source: this.definition.id });
+          } else this.logWarn(`JBD hardware version: ${errorText(err)}`);
         }
       }
       /** @type {DeviceInfo} */
@@ -745,7 +704,7 @@ export class JbdDriver extends BaseDriver {
         // Restart counter d22: [V11] only, unverified (spec 6.5, 10).
         if (counters.restartCount !== undefined) out.powerOnCount = counters.restartCount;
       } catch (err) {
-        this.log?.event(`JBD protection counters not available: ${errorText(err)}`, { source: this.definition.id });
+        this.logEvent(`JBD protection counters not available: ${errorText(err)}`);
       }
       return out;
     });
@@ -783,14 +742,14 @@ export class JbdDriver extends BaseDriver {
         try {
           await this.#write(encodeBmsPassword(pw, encoding));
         } catch (err) {
-          this.log?.warn(`JBD BMS password (${encoding}): ${errorText(err)}`, { source: this.definition.id });
+          this.logWarn(`JBD BMS password (${encoding}): ${errorText(err)}`);
           continue;
         }
         status = await enter();
         if (status === STATUS.OK) return;
       }
     }
-    this.log?.warn(`JBD factory mode refused, status ${h2(status)}`, { source: this.definition.id });
+    this.logWarn(`JBD factory mode refused, status ${h2(status)}`);
     throw new JbdStatusError(REG.FACTORY_ENTER, status, FACTORY_REFUSED);
   }
 
@@ -845,7 +804,7 @@ export class JbdDriver extends BaseDriver {
       this.pendingExitTries = 0;
       return true;
     } catch (err) {
-      this.log?.warn(`JBD exit factory mode${save ? ' and save' : ''}: ${errorText(err)}`, { source: this.definition.id });
+      this.logWarn(`JBD exit factory mode${save ? ' and save' : ''}: ${errorText(err)}`);
       return false;
     }
   }
@@ -858,11 +817,11 @@ export class JbdDriver extends BaseDriver {
     if (!this.options[FACTORY_OPEN]) return;
     if (this.pendingExitTries >= PENDING_EXIT_TRIES) {
       delete this.options[FACTORY_OPEN];
-      this.log?.warn('JBD factory mode may still be open: the BMS did not acknowledge the exit, giving up', { source: this.definition.id });
+      this.logWarn('JBD factory mode may still be open: the BMS did not acknowledge the exit, giving up');
       return;
     }
     this.pendingExitTries++;
-    this.log?.event('JBD factory mode may still be open: sending exit 00 00', { source: this.definition.id });
+    this.logEvent('JBD factory mode may still be open: sending exit 00 00');
     await this.#exitFactory(false, { retries: 0 });
   }
 
@@ -893,7 +852,7 @@ export class JbdDriver extends BaseDriver {
                 silent = 0;
               } catch (err) {
                 if (/** @type {any} */ (err)?.code === 'STATUS' || optional) missing.add(register);
-                this.log?.event(`JBD register ${h2(register)}: ${errorText(err)}`, { source: this.definition.id });
+                this.logEvent(`JBD register ${h2(register)}: ${errorText(err)}`);
                 // A BMS that stopped answering would cost 3 s per register: give up after three
                 // unanswered core registers (older firmware may not answer the optional ones).
                 if (isTimeout(err) && !optional && ++silent >= 3) throw new Error(msg('The BMS stopped answering the settings requests'));
@@ -930,7 +889,7 @@ export class JbdDriver extends BaseDriver {
       const b = await this.#readBasic();
       return { 'switch.charge': b.chargeMos, 'switch.discharge': b.dischargeMos };
     } catch (err) {
-      this.log?.warn(`JBD MOSFET state: ${errorText(err)}`, { source: this.definition.id });
+      this.logWarn(`JBD MOSFET state: ${errorText(err)}`);
       return {};
     }
   }
@@ -963,7 +922,7 @@ export class JbdDriver extends BaseDriver {
      */
     const wordOf = (d, reg) => {
       if (d.length !== 2) {
-        this.log?.warn(`JBD register ${h2(reg)}: ${d.length} data bytes, nothing written`, { source: this.definition.id });
+        this.logWarn(`JBD register ${h2(reg)}: ${d.length} data bytes, nothing written`);
         throw new Error(IMPLAUSIBLE);
       }
       return word(d);
@@ -988,7 +947,7 @@ export class JbdDriver extends BaseDriver {
         const back = await this.#readData(register);
         this.regs.set(register, back);
         if (back.length !== 2 || word(back) !== raw) {
-          this.log?.warn(`JBD register ${h2(register)}: wrote ${raw}, read back ${back.length === 2 ? word(back) : '?'}`, { source: this.definition.id });
+          this.logWarn(`JBD register ${h2(register)}: wrote ${raw}, read back ${back.length === 2 ? word(back) : '?'}`);
           throw new Error(NOT_APPLIED);
         }
       },
@@ -1022,7 +981,7 @@ export class JbdDriver extends BaseDriver {
     if ((b.protectionBits & ~SOFT_LOCK) === 0) return true;
     if (saved) return !!saved[`${other}Off`];
     if ((b.protectionBits & ~SOFT_LOCK) !== 0) {
-      this.log?.event(`JBD ${other} MOSFET is off with protection bits 0x${b.protectionBits.toString(16).padStart(4, '0')} and no saved command: kept off`, { source: this.definition.id });
+      this.logEvent(`JBD ${other} MOSFET is off with protection bits 0x${b.protectionBits.toString(16).padStart(4, '0')} and no saved command: kept off`);
     }
     return true;
   }
@@ -1053,7 +1012,7 @@ export class JbdDriver extends BaseDriver {
       try {
         const b = await this.#readBasic({ retries: 0 });
         if ((key === 'charge' ? b.chargeMos : b.dischargeMos) === on) return;
-        if (i === 3 && (b.protectionBits & ~SOFT_LOCK) !== 0) this.log?.event(`JBD ${key} MOSFET held by a protection (bits ${h2(b.protectionBits >> 8)}${h2(b.protectionBits & 0xff).slice(2)})`, { source: this.definition.id });
+        if (i === 3 && (b.protectionBits & ~SOFT_LOCK) !== 0) this.logEvent(`JBD ${key} MOSFET held by a protection (bits ${h2(b.protectionBits >> 8)}${h2(b.protectionBits & 0xff).slice(2)})`);
       } catch {
         /* the settings reload tells */
       }
@@ -1066,8 +1025,8 @@ export class JbdDriver extends BaseDriver {
    */
   async writeSetting(id, value) {
     if (this.#monitorOnly) throw new Error(DAREN_UNSUPPORTED);
-    const f = this.fields.get(id);
-    if (!f) throw new Error(msg('Unknown setting'));
+    // Local fields (module login, BMS password) are never read only.
+    const f = this.writableField(id, (field) => field.type === 'action');
     const kind = f.meta?.kind;
     if (kind === 'local') {
       const option = f.meta.option;
@@ -1080,7 +1039,6 @@ export class JbdDriver extends BaseDriver {
       }
       return;
     }
-    if (f.readOnly || f.type === 'action') throw new Error(msg('This value is read only'));
     if (this.lock) throw new Error(LOCKED);
     await this.channel.exclusive(async () => {
       if (kind === 'mos') return this.#writeMos(f.meta.key, !!value);
@@ -1108,11 +1066,6 @@ export class JbdDriver extends BaseDriver {
       }
     });
   }
-
-  dispose() {
-    this.channel.stop();
-    super.dispose();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1125,19 +1078,19 @@ export class JbdDriver extends BaseDriver {
  * characteristic offers it, otherwise with response (older dongles). 20 byte writes: the module
  * does not need a larger MTU.
  */
-export const JBD_BLE_PROFILES = Object.freeze([
-  { id: 'jbd-ff00', label: 'FF00 (FF01/FF02)', service: 0xff00, notify: 0xff01, write: 0xff02, writeMode: /** @type {const} */ ('prefer-without-response'), chunkSize: 20 },
-  { id: 'jbd-fff0', label: 'FFF0 (FFF1/FFF2), JBD-DH04SC02', service: 0xfff0, notify: 0xfff1, write: 0xfff2, writeMode: /** @type {const} */ ('prefer-without-response'), chunkSize: 20 },
-]);
+const BLE_PROFILES = [
+  gattProfile('jbd-ff00', 'FF00 (FF01/FF02)', [0xff00, 0xff01, 0xff02], 'prefer-without-response'),
+  gattProfile('jbd-fff0', 'FFF0 (FFF1/FFF2), JBD-DH04SC02', [0xfff0, 0xfff1, 0xfff2], 'prefer-without-response'),
+];
 
 /**
  * Chooser name prefixes (spec 11.1): only distinctive ones. Short prefixes such as SP or LT would
  * list unrelated devices; model codes are ranked by the patterns instead.
  */
-export const JBD_NAME_PREFIXES = Object.freeze(['JBD-', 'xiaoxiang', 'SBL-', 'LSG-', 'OGR-', 'SX1', 'SX60', 'TITAN-', 'TZ-H', 'ECO-LFP', '@KsM:']);
+const JBD_NAME_PREFIXES = Object.freeze(['JBD-', 'xiaoxiang', 'SBL-', 'LSG-', 'OGR-', 'SX1', 'SX60', 'TITAN-', 'TZ-H', 'ECO-LFP', '@KsM:']);
 
 /** Ranking patterns (spec 11.1, [AIO] matcher patterns). */
-export const JBD_NAME_PATTERNS = Object.freeze([
+const JBD_NAME_PATTERNS = Object.freeze([
   /^(JBD-|xiaoxiang)/i,
   /^(SP|DP|AP|UP)\d{2}S\d{3}/,
   /^(SBL-|LSG-|OGR-|TITAN-|TZ-H|SJ-\d{3}-|SX(1|60)|ECO-LFP)/,
@@ -1157,7 +1110,7 @@ export const jbdDefinition = {
   ),
   links: {
     ble: {
-      profiles: [...JBD_BLE_PROFILES],
+      profiles: BLE_PROFILES,
       namePrefixes: [...JBD_NAME_PREFIXES],
       namePatterns: [...JBD_NAME_PATTERNS],
       // Every JBD module in [AIO] test data advertises FF00 (spec 2.1). The company id of the
@@ -1166,7 +1119,7 @@ export const jbdDefinition = {
       optionalServices: [0xff00, 0xfff0],
     },
     serial: {
-      profiles: [{ id: 'jbd-9600', label: 'UART / RS485 9600 8N1', baudRate: 9600, dataBits: /** @type {const} */ (8), stopBits: /** @type {const} */ (1), parity: /** @type {const} */ ('none') }],
+      profiles: [serialProfile('jbd-9600', 'UART / RS485 9600 8N1', 9600)],
       note: msg('4 pin UART port of the board (3.3 V TTL: GND, RX, TX) or an RS485 model, 9600 baud. The protocol has no address: connect one BMS per adapter, and isolate the grounds of several packs.'),
     },
   },

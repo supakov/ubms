@@ -1,6 +1,16 @@
-import { FrameAssembler, crc16Modbus, hex, setU16le, u16be, u16le } from '@ubms/transport';
-import { SEVERITY_ORDER, alarm, msg } from '@ubms/bms-core';
-import { r, ymd } from '../common/util.js';
+import { hex, u16be } from '@ubms/transport';
+import { alarm, msg } from '@ubms/bms-core';
+import { h4, mostSevere, r, ymd } from '../common/util.js';
+import {
+  createRequestAssembler as createModbusRequestAssembler,
+  createResponseAssembler,
+  encodeReadRequest,
+  encodeReadResponse as encodeModbusReadResponse,
+  encodeWriteMultiple,
+  encodeWriteSingle,
+  modbusCrcOk,
+  modbusRegisters,
+} from '../common/modbus.js';
 
 /**
  * Daly active balancer protocol, pure functions without I/O. Specification:
@@ -11,9 +21,9 @@ import { r, ymd } from '../common/util.js';
  * the byte count of standard Modbus), CRC-16/MODBUS low byte first. Read replies carry no start
  * register, so a reply is matched to the one request in flight by its byte count (spec 3.1).
  *
- * The code is deliberately independent of `../daly/` (the Daly BMS drivers): the framing is the
- * same, but the balancer fills many BMS registers with fixed values (spec 1.4), has its own
- * detection signature (spec 11.3) and writes only four registers (spec 7).
+ * The code is deliberately independent of `../daly/` (the Daly BMS drivers): both take the framing
+ * from `../common/modbus.js`, but the balancer fills many BMS registers with fixed values
+ * (spec 1.4), has its own detection signature (spec 11.3) and writes only four registers (spec 7).
  *
  * Parsers return plain objects whose field names match the test vectors
  * (packages/bms-drivers/test/vectors/dalybal.json): engineering units (V, degrees C, s) unless a
@@ -35,12 +45,6 @@ export const D2_ADDRESS = 0xd2;
 
 /** Function codes (spec 3.1 to 3.3). */
 export const FN = Object.freeze({ READ: 0x03, WRITE: 0x06, WRITE_MULTI: 0x10 });
-
-/** Largest frame: address, function, byte count, 255 data bytes, CRC. */
-export const MAX_FRAME = 5 + 255;
-
-/** Highest register count of one read (Modbus limit; the balancer is read with at most 80). */
-const MAX_READ_COUNT = 125;
 
 /** Register blocks the driver reads (spec 5.1). */
 export const BLOCK = Object.freeze({
@@ -138,30 +142,15 @@ export const MAX_CELLS = 32;
 export const MAX_TEMPS = 8;
 
 // ---------------------------------------------------------------------------------------------
-// CRC and encoders (spec 3)
+// Encoders (spec 3; CRC-16/MODBUS low byte first, spec 3.4)
 // ---------------------------------------------------------------------------------------------
-
-/**
- * Append the CRC-16/MODBUS, low byte first (spec 3.4).
- * @param {ArrayLike<number>} bytes
- * @returns {Uint8Array}
- */
-export function withCrc(bytes) {
-  const f = new Uint8Array(bytes.length + 2);
-  f.set(bytes);
-  setU16le(f, bytes.length, crc16Modbus(f, 0, bytes.length));
-  return f;
-}
-
-/** @param {Uint8Array} frame */
-export const crcOk = (frame) => frame.length >= 4 && crc16Modbus(frame, 0, frame.length - 2) === u16le(frame, frame.length - 2);
 
 /**
  * Read holding registers (0x03): `D2 03 <start> <count> <CRC>` (spec 3.1).
  * @param {number} start
  * @param {number} count
  */
-export const encodeRead = (start, count) => withCrc([D2_ADDRESS, FN.READ, start >> 8, start & 0xff, count >> 8, count & 0xff]);
+export const encodeRead = (start, count) => encodeReadRequest(D2_ADDRESS, FN.READ, start, count);
 
 /**
  * Write one register (0x06): `D2 06 <register> <value> <CRC>`; the balancer echoes the 8 bytes
@@ -169,8 +158,7 @@ export const encodeRead = (start, count) => withCrc([D2_ADDRESS, FN.READ, start 
  * @param {number} register
  * @param {number} value u16
  */
-export const encodeWrite = (register, value) =>
-  withCrc([D2_ADDRESS, FN.WRITE, register >> 8, register & 0xff, (value >> 8) & 0xff, value & 0xff]);
+export const encodeWrite = (register, value) => encodeWriteSingle(D2_ADDRESS, register, value);
 
 /**
  * Write several registers (0x10) the Daly way, without a byte count (spec 3.3). Only for the
@@ -179,11 +167,7 @@ export const encodeWrite = (register, value) =>
  * @param {number[]} values u16 each
  * @param {number} [address] 0xD2, or 0x81 for the app's probe of the 0x81 map
  */
-export function encodeWriteMulti(start, values, address = D2_ADDRESS) {
-  const bytes = [address, FN.WRITE_MULTI, start >> 8, start & 0xff, values.length >> 8, values.length & 0xff];
-  for (const v of values) bytes.push((v >> 8) & 0xff, v & 0xff);
-  return withCrc(bytes);
-}
+export const encodeWriteMulti = (start, values, address = D2_ADDRESS) => encodeWriteMultiple(address, start, values, { byteCount: false });
 
 /**
  * Whether ubms may send this frame (spec 5.2, 5.3): reads always; writes only as one register
@@ -192,7 +176,7 @@ export function encodeWriteMulti(start, values, address = D2_ADDRESS) {
  * @param {Uint8Array} frame
  */
 export function isAllowedRequest(frame) {
-  if (frame.length !== 8 || frame[0] !== D2_ADDRESS || !crcOk(frame)) return false;
+  if (frame.length !== 8 || frame[0] !== D2_ADDRESS || !modbusCrcOk(frame)) return false;
   if (frame[1] === FN.READ) return true;
   return frame[1] === FN.WRITE && WRITABLE_REGISTERS.includes(u16be(frame, 2));
 }
@@ -201,94 +185,32 @@ export function isAllowedRequest(frame) {
  * Read reply (device side: simulator and tests).
  * @param {ArrayLike<number>} registers u16 values
  */
-export function encodeReadResponse(registers) {
-  const bytes = [D2_ADDRESS, FN.READ, (2 * registers.length) & 0xff];
-  for (let i = 0; i < registers.length; i++) bytes.push((registers[i] >> 8) & 0xff, registers[i] & 0xff);
-  return withCrc(bytes);
-}
+export const encodeReadResponse = (registers) => encodeModbusReadResponse(D2_ADDRESS, FN.READ, registers);
 
 // ---------------------------------------------------------------------------------------------
 // Framing (spec 3.5)
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Length of a reply at the start of `buf` (spec 3.5 step 1): 0x03 -> 5 + byte count, 0x06 and
- * 0x10 -> 8, exception (bit 7 set) -> 5, anything else -> -1 (invalid header, drop one byte). A
- * read header with a zero or odd byte count is invalid. With `expectedByteCount` a read header with
- * another byte count is invalid too, so the start of a stale or damaged reply is never taken for
- * the reply in flight (spec 3.5 step 4).
- * @param {Uint8Array} buf
- * @param {number} [expectedByteCount]
- */
-export function responseLength(buf, expectedByteCount) {
-  if (buf.length < 2) return 0;
-  const fn = buf[1];
-  if (fn === FN.READ) {
-    if (buf.length < 3) return 0;
-    const n = buf[2];
-    if (n === 0 || n & 1) return -1;
-    if (expectedByteCount !== undefined && n !== expectedByteCount) return -1;
-    return 5 + n;
-  }
-  if (fn === FN.WRITE || fn === FN.WRITE_MULTI) return 8;
-  if (fn & 0x80) return 5;
-  return -1;
-}
-
-/**
- * Length of a request at the start of `buf` (device side): 0x03 and 0x06 are 8 bytes, 0x10
- * carries 2 x count data bytes without a byte count (spec 3.3).
- * @param {Uint8Array} buf
- */
-export function requestLength(buf) {
-  if (buf.length < 2) return 0;
-  const fn = buf[1];
-  if (fn === FN.READ || fn === FN.WRITE) return 8;
-  if (fn === FN.WRITE_MULTI) {
-    if (buf.length < 6) return 0;
-    const count = u16be(buf, 4);
-    return count >= 1 && count <= 123 ? 8 + 2 * count : -1;
-  }
-  return -1;
-}
-
-/**
  * Host side frame assembler (spec 3.5): syncs on 0xD2 only, so AT text of the Bluetooth module and
  * the 0x51 reply of the app's 0x81 probe are skipped; several replies in one notification are
- * split; a bad CRC drops one byte and resynchronises.
+ * split; a bad CRC drops one byte and resynchronises. A read header with a zero or odd byte count
+ * is invalid; with `expectedByteCount` one with another byte count is invalid too, so the start of
+ * a stale or damaged reply is never taken for the reply in flight (spec 3.5 steps 1 and 4).
  * @param {{
  *   onFrame: (frame: Uint8Array) => void,
  *   onDiscard?: (bytes: Uint8Array, reason: string) => void,
  *   expectedByteCount?: () => number | undefined,
  * }} opts
  */
-export function createAssembler({ onFrame, onDiscard, expectedByteCount }) {
-  return new FrameAssembler({
-    sync: [[D2_ADDRESS]],
-    length: (buf) => responseLength(buf, expectedByteCount?.()),
-    validate: crcOk,
-    onFrame,
-    onDiscard,
-    maxLength: MAX_FRAME,
-    staleMs: 1000,
-  });
-}
+export const createAssembler = (opts) => createResponseAssembler({ ...opts, addresses: [D2_ADDRESS], rejectOdd: true, staleMs: 1000 });
 
 /**
- * Device side assembler for the simulator: requests addressed to 0xD2.
+ * Device side assembler for the simulator: requests addressed to 0xD2; 0x10 carries no byte
+ * count (spec 3.3).
  * @param {{ onFrame: (frame: Uint8Array) => void, onDiscard?: (bytes: Uint8Array, reason: string) => void }} opts
  */
-export function createRequestAssembler({ onFrame, onDiscard }) {
-  return new FrameAssembler({
-    sync: [[D2_ADDRESS]],
-    length: requestLength,
-    validate: crcOk,
-    onFrame,
-    onDiscard,
-    maxLength: 8 + 2 * 123,
-    staleMs: 1000,
-  });
-}
+export const createRequestAssembler = (opts) => createModbusRequestAssembler({ ...opts, addresses: [D2_ADDRESS], byteCount: false, staleMs: 1000 });
 
 // ---------------------------------------------------------------------------------------------
 // Generic parsers
@@ -305,7 +227,7 @@ const crcHex = (frame) => hex(Uint8Array.of(frame[frame.length - 2], frame[frame
 export function parseRequest(frame) {
   const fn = frame[1];
   /** @type {Record<string, any>} */
-  const out = { address: frame[0], function: fn, crc: crcHex(frame), crcValid: crcOk(frame) };
+  const out = { address: frame[0], function: fn, crc: crcHex(frame), crcValid: modbusCrcOk(frame) };
   if (fn === FN.READ) {
     out.start = u16be(frame, 2);
     out.count = u16be(frame, 4);
@@ -339,7 +261,7 @@ export function parseRequest(frame) {
 export function parseResponse(frame) {
   const fn = frame[1];
   /** @type {Record<string, any>} */
-  const out = { address: frame[0], function: fn, crcValid: crcOk(frame) };
+  const out = { address: frame[0], function: fn, crcValid: modbusCrcOk(frame) };
   if (fn === FN.READ) {
     out.byteCount = frame[2];
     out.registerCount = frame[2] >> 1;
@@ -362,12 +284,7 @@ export function parseResponse(frame) {
  * @param {Uint8Array} frame
  * @returns {number[]}
  */
-export function registersOf(frame) {
-  const end = Math.min(3 + frame[2], frame.length - 2);
-  const regs = [];
-  for (let o = 3; o + 1 < end; o += 2) regs.push(u16be(frame, o));
-  return regs;
-}
+export const registersOf = (frame) => modbusRegisters(frame, { clamp: true });
 
 /**
  * Printable ASCII of a register text, stopping at NUL or 0xFF, trimmed (spec 6.4).
@@ -731,9 +648,8 @@ export function faultSource(byte, bit) {
  * @returns {AlarmState[]}
  */
 export function faultAlarms(registers) {
-  /** @type {Map<string, AlarmState>} */
-  const best = new Map();
-  const rank = (/** @type {AlarmState} */ a) => /** @type {Record<string, number>} */ (SEVERITY_ORDER)[a.severity ?? 'warning'] ?? 9;
+  /** @type {AlarmState[]} */
+  const known = [];
   /** @type {AlarmState[]} */
   const unknown = [];
   for (let byte = 0; byte < 7; byte++) {
@@ -749,12 +665,10 @@ export function faultAlarms(registers) {
         unknown.push(alarm(id, { label: UNKNOWN_FAULT, severity: 'warning', source: src.text }));
         continue;
       }
-      const a = alarm(def.id, { severity: def.severity, source: src.text });
-      const prev = best.get(def.id);
-      if (!prev || rank(a) < rank(prev)) best.set(def.id, a);
+      known.push(alarm(def.id, { severity: def.severity, source: src.text }));
     }
   }
-  return [...best.values(), ...unknown];
+  return [...mostSevere(known), ...unknown];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -781,9 +695,6 @@ const REGISTER_NAMES = new Map([
   [REG.BATTERY_TYPE, 'battery type'],
   [0x00d4, 'clock'],
 ]);
-
-/** @param {number} v */
-const h4 = (v) => `0x${v.toString(16).toUpperCase().padStart(4, '0')}`;
 
 /**
  * Name and lazy decoder of a frame for the protocol log. Read replies are decoded with the start

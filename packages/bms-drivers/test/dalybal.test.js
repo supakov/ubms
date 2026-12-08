@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sleep, sum8 } from '@ubms/transport';
+import { ProtocolLog, canonicalUuid, createLinkPair, fromHex, hex, sum8 } from '@ubms/transport';
 import { BaseDriver, BmsSession, DriverRegistry, fieldMap, validateValue, warnAll } from '@ubms/bms-core';
 import * as P from '../src/daly-balancer/protocol.js';
 import {
@@ -17,20 +16,18 @@ import {
 } from '../src/daly-balancer/index.js';
 import { createDalyModbusSimulator, createDalySimulator, dalyModbusDefinition, dalyDefinition } from '../src/daly/index.js';
 import { drivers } from '../src/index.js';
+import { encodeException } from '../src/common/modbus.js';
+import { assertClose, fakeBleHandle, fakeSerialPort, loadVectors, tx, vectorLookup, waitFor } from './helpers.js';
 
 /**
  * @typedef {{ id: string, variant: string, link: string, direction: 'tx'|'rx', hex: string, expected: Record<string, any> }} Vector
  */
 
 /** @type {Vector[]} */
-const vectors = JSON.parse(readFileSync(new URL('./vectors/dalybal.json', import.meta.url), 'utf8'));
-/** @param {string} name @returns {Vector[]} */
-const vectorFile = (name) => JSON.parse(readFileSync(new URL(`./vectors/${name}.json`, import.meta.url), 'utf8'));
-const byId = (/** @type {string} */ id) => {
-  const v = vectors.find((x) => x.id === id);
-  assert.ok(v, `vector ${id}`);
-  return /** @type {Vector} */ (v);
-};
+const vectors = loadVectors('dalybal');
+/** @type {(name: string) => Vector[]} */
+const vectorFile = loadVectors;
+const byId = vectorLookup(vectors);
 const frameOf = (/** @type {string} */ id) => fromHex(byId(id).hex);
 
 const EM_DASH = String.fromCharCode(0x2014);
@@ -47,52 +44,6 @@ const combined = [...base.slice(0, firstDaly), ...dalyBalancerDrivers, ...base.s
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
-
-/** Decimals written in a number literal. @param {number} n */
-function decimalsOf(n) {
-  const s = String(n);
-  if (s.includes('e')) return 12;
-  const i = s.indexOf('.');
-  return i < 0 ? 0 : s.length - i - 1;
-}
-
-/**
- * Deep comparison: whole numbers exactly, other numbers within half a unit of the last written
- * decimal of the expected value.
- * @param {any} actual
- * @param {any} expected
- * @param {string} path
- */
-function assertClose(actual, expected, path) {
-  if (typeof expected === 'number') {
-    assert.equal(typeof actual, 'number', `${path}: expected ${expected}, got ${JSON.stringify(actual)}`);
-    const tol = Number.isInteger(expected) ? 1e-9 : Math.min(5e-4, Math.max(1e-6, 0.5 * 10 ** -decimalsOf(expected))) + 1e-12;
-    assert.ok(Math.abs(actual - expected) <= tol, `${path}: got ${actual}, expected ${expected}`);
-  } else if (Array.isArray(expected)) {
-    assert.ok(Array.isArray(actual), `${path}: expected an array, got ${JSON.stringify(actual)}`);
-    assert.equal(actual.length, expected.length, `${path}: length`);
-    expected.forEach((e, i) => assertClose(actual[i], e, `${path}[${i}]`));
-  } else if (expected !== null && typeof expected === 'object') {
-    for (const [k, e] of Object.entries(expected)) assertClose(actual?.[k], e, `${path}.${k}`);
-  } else {
-    assert.equal(actual, expected, path);
-  }
-}
-
-/** Poll a condition. @param {() => any} cond @param {number} [timeout] */
-async function waitFor(cond, timeout = 6000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (cond()) return;
-    await sleep(20);
-  }
-  assert.fail('condition not met in time');
-}
-
-/** Device side write that ignores a closed link. @param {import('@ubms/transport').Link} device @param {Uint8Array} bytes */
-const tx = (device, bytes) => {
-  device.write(bytes).catch(() => {});
-};
 
 /**
  * Frames the host side assembler emits for a byte stream, fed in the given chunk size.
@@ -180,62 +131,8 @@ async function driverPair({ kind = 'memory', chunk = 20 } = {}) {
   return { log, host, device, driver };
 }
 
-/**
- * Fake BLE device handle: every channel is a new link pair with a device attached.
- * @param {ProtocolLog} log
- * @param {{ name?: string, services?: number[], attach: (device: import('@ubms/transport').MemoryLink) => any }} opts
- */
-function fakeBleHandle(log, { name = 'DL-401804013AEF', services = [0xfff0, 0x1800], attach }) {
-  /** @type {any[]} */
-  const sims = [];
-  /** @type {string[]} */
-  const profiles = [];
-  return {
-    name,
-    connected: false,
-    sims,
-    profiles,
-    async connect() {
-      this.connected = true;
-    },
-    async disconnect() {
-      this.connected = false;
-    },
-    async discover() {
-      return services.map((s) => ({ uuid: canonicalUuid(s), characteristics: [] }));
-    },
-    /** @param {{ id: string, chunkSize?: number }} profile */
-    async openChannel(profile) {
-      profiles.push(profile.id);
-      const { host, device } = createLinkPair({ log, deviceChunkSize: profile.chunkSize ?? 20 });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
-
-/**
- * Fake serial port: every probe opens a new link pair (kind 'serial') with a device attached.
- * @param {ProtocolLog} log
- * @param {(device: import('@ubms/transport').MemoryLink) => any} attach
- */
-function fakeSerialPort(log, attach) {
-  /** @type {any[]} */
-  const sims = [];
-  return {
-    sims,
-    /** @param {{ baudRate: number }} _opts */
-    async openLink(_opts) {
-      const { host, device } = createLinkPair({ log, deviceChunkSize: 32, kind: 'serial' });
-      await host.open();
-      await device.open();
-      sims.push(attach(device));
-      return host;
-    },
-  };
-}
+/** Advertised name and services of the fake balancer module (fakeBleHandle). */
+const BLE = { name: 'DL-401804013AEF', services: [0xfff0, 0x1800] };
 
 /** A device that never answers. @param {import('@ubms/transport').MemoryLink} device */
 function silentDevice(device) {
@@ -871,7 +768,7 @@ test('driver: values outside the schema range are refused before anything is sen
 
 test('driver: an exception reply to a write is reported at once, without a read-back or a second write', async () => {
   const { device, driver } = await driverPair();
-  const dev = replayDevice(device, capturedReplies(), P.withCrc([P.D2_ADDRESS, P.FN.WRITE | 0x80, 0x02]));
+  const dev = replayDevice(device, capturedReplies(), encodeException(P.D2_ADDRESS, P.FN.WRITE, 0x02));
   assert.ok(await driver.probe({ timeout: 400 }));
   driver.timing = { timeout: 1000, gap: 0 };
   const t0 = dev.received.length;
@@ -887,7 +784,7 @@ test('driver: an exception reply to a write is reported at once, without a read-
 
 test('driver: an exception reply to the switch read leaves the settings readable', async () => {
   const { device, driver } = await driverPair();
-  replayDevice(device, { ...capturedReplies(), '204:5': P.withCrc([P.D2_ADDRESS, P.FN.READ | 0x80, 0x02]) });
+  replayDevice(device, { ...capturedReplies(), '204:5': encodeException(P.D2_ADDRESS, P.FN.READ, 0x02) });
   assert.ok(await driver.probe({ timeout: 400 }));
   const values = await driver.readSettings();
   assert.equal(values['balance.start_voltage'], 3.2);
@@ -943,7 +840,7 @@ test('session: Bluetooth auto detection in the combined registry picks the balan
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(combined), log, pollIntervalMs: 200 });
-    const handle = fakeBleHandle(log, { attach: (device) => createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
+    const handle = fakeBleHandle(log, { ...BLE, attach: (device) => createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5 }) });
     await session.connect({ kind: 'ble', handle, selection: 'auto' });
     try {
       assert.equal(session.definition?.id, 'daly-balancer');
@@ -956,7 +853,7 @@ test('session: Bluetooth auto detection in the combined registry picks the balan
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(combined), log, pollIntervalMs: 200 });
-    const handle = fakeBleHandle(log, { attach: (device) => createDalyModbusSimulator(device, { tickMs: 0 }) });
+    const handle = fakeBleHandle(log, { ...BLE, attach: (device) => createDalyModbusSimulator(device, { tickMs: 0 }) });
     await session.connect({ kind: 'ble', handle, selection: 'family:daly' });
     try {
       assert.equal(session.definition?.id, 'daly-modbus');
@@ -977,7 +874,7 @@ test('session: serial auto detection finds the balancer first and a classic Daly
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(combined), log, pollIntervalMs: 200 });
-    const port = fakeSerialPort(log, (device) => createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5 }));
+    const port = fakeSerialPort(log, (device) => createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5 }), { chunk: 32 });
     /** @type {any[]} */
     const snaps = [];
     session.on('snapshot', (s) => snaps.push(s));
@@ -1003,7 +900,7 @@ test('session: serial auto detection finds the balancer first and a classic Daly
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(combined), log, pollIntervalMs: 200, probeTimeoutMs: 400 });
-    const port = fakeSerialPort(log, (device) => createDalySimulator(device, { tickMs: 0 }));
+    const port = fakeSerialPort(log, (device) => createDalySimulator(device, { tickMs: 0 }), { chunk: 32 });
     await session.connect({ kind: 'serial', handle: port, selection: 'family:daly' });
     try {
       assert.equal(session.definition?.id, 'daly');
@@ -1133,18 +1030,4 @@ test('registry: the family combined with the existing drivers', () => {
   assert.ok(req.request.optionalServices.includes(canonicalUuid(0xfff0)));
   const auto = registry.bleRequest({ selection: 'auto' }).request.optionalServices;
   assert.ok(auto.includes(canonicalUuid(0xfff0)));
-});
-
-test('files of this family contain no em dash', () => {
-  const files = [
-    '../src/daly-balancer/protocol.js',
-    '../src/daly-balancer/settings.js',
-    '../src/daly-balancer/driver.js',
-    '../src/daly-balancer/simulator.js',
-    '../src/daly-balancer/index.js',
-    './vectors/dalybal.json',
-    '../../../docs/protocols/daly-balancer.md',
-    './dalybal.test.js',
-  ];
-  for (const f of files) assert.ok(!readFileSync(new URL(f, import.meta.url), 'utf8').includes(EM_DASH), f);
 });

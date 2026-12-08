@@ -1,5 +1,5 @@
 import { SimBattery } from '../common/sim-battery.js';
-import { every } from '../common/util.js';
+import { serve } from '../common/sim.js';
 import {
   APP_KEY,
   APP_KEY_RESULT,
@@ -428,10 +428,7 @@ export function createJbdSimulator(device, opts = {}) {
     handleDd(frame);
   };
 
-  const assembler = createJbdAssembler({ onFrame: handle });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const tickMs = opts.tickMs ?? 1000;
-  const stopTimer = tickMs > 0 ? every(() => battery.step(tickMs / 1000), tickMs) : () => {};
+  const stopServing = serve(device, createJbdAssembler({ onFrame: handle }), (dt) => battery.step(dt), opts.tickMs ?? 1000);
   return {
     battery,
     eeprom,
@@ -453,8 +450,7 @@ export function createJbdSimulator(device, opts = {}) {
       battery.step(dt);
     },
     stop() {
-      stopTimer();
-      off();
+      stopServing();
       for (const t of timers) clearTimeout(t);
       timers.clear();
     },
@@ -562,10 +558,7 @@ export function createJbdUpSimulator(device, opts = {}) {
     send(device, encodeUp(address, UP_FN.READ, UP_STATUS_START, UP_STATUS_END, statusData()));
   };
 
-  const assembler = createUpAssembler({ address, onFrame: handle });
-  const off = device.on('data', (/** @type {Uint8Array} */ chunk) => assembler.push(chunk));
-  const tickMs = opts.tickMs ?? 1000;
-  const stopTimer = tickMs > 0 ? every(() => battery.step(tickMs / 1000), tickMs) : () => {};
+  const stop = serve(device, createUpAssembler({ address, onFrame: handle }), (dt) => battery.step(dt), opts.tickMs ?? 1000);
   return {
     battery,
     received,
@@ -573,9 +566,6 @@ export function createJbdUpSimulator(device, opts = {}) {
     step(dt = 1) {
       battery.step(dt);
     },
-    stop() {
-      stopTimer();
-      off();
-    },
+    stop,
   };
 }

@@ -25,10 +25,27 @@ every browser process that still uses the profile (`ubms-smoke-*` in the temp fo
 removes the profile. At the start it removes profiles that earlier runs left behind: one that no
 browser process uses (a run that was killed), or one older than six hours.
 
+## Production build
+
+`npm run build` writes one self-contained file, `dist/index.html`, and copies it to
+`dist/ubms.html`. Two Vite plugins in `apps/web/build` make it small
+([decisions/0012-packed-single-file.md](decisions/0012-packed-single-file.md)):
+
+- `catalogs.js` stores the keys of the translation catalogs once; the JSON files stay the source.
+- `pack.js` compresses the app script with gzip into a text block at the end of the page and adds
+  a start script made from `unpack.js`, which unpacks it with `DecompressionStream` (or its own
+  inflate in older engines) and runs it as an inline module script. If unpacking fails, the page
+  shows the reason instead of "Loading…".
+
+`UBMS_UNPACKED=1 npm run build` keeps the script readable inside the single file, and
+`UBMS_MULTIFILE=1 npm run build` writes a regular multi-file build; both help to debug the build
+or its size. The dev server serves the sources unchanged. `apps/web/test/pack.test.js` and
+`apps/web/test/catalogs.test.js` test both plugins; `npm run smoke` runs the packed file.
+
 ## Repository layout
 
 ```
-apps/web/                 the application (views, controller, translations, Vite config)
+apps/web/                 the application (views, controller, translations, Vite config, build plugins)
 packages/transport/       generic device link layer (to be extracted)
 packages/ui/              generic UI kit (to be extracted)
 packages/bms-core/        BMS domain core

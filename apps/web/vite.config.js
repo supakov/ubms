@@ -3,6 +3,8 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { sharedCatalogKeys } from './build/catalogs.js';
+import { packSingleFile } from './build/pack.js';
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 
@@ -44,14 +46,21 @@ const appFileCopy = {
   },
 };
 
+/** Folders of the translation catalogs: the app's and the UI kit's. */
+const catalogDirs = [fileURLToPath(new URL('./src/locales/', import.meta.url)), fileURLToPath(new URL('../../packages/ui/locales/', import.meta.url))];
+
 /**
  * The production build is ONE self-contained HTML file, dist/index.html, copied to
  * dist/ubms.html (scripts, styles, icons and translations inlined), that works offline from disk,
- * from any static host and inside the Tauri webview. Set UBMS_MULTIFILE=1 to get a regular multi-file build (useful for debugging
- * bundle size).
+ * from any static host and inside the Tauri webview. The app script in it is packed: stored
+ * gzip-compressed as text and unpacked by a small start script when the page opens
+ * (docs/decisions/0012-packed-single-file.md). Set UBMS_UNPACKED=1 to keep the script readable,
+ * or UBMS_MULTIFILE=1 to get a regular multi-file build (both useful for debugging bundle size).
  */
 export default defineConfig(({ command }) => {
   const commit = command === 'build' ? buildCommit() : { full: '', short: 'dev' };
+  const singleFile = process.env.UBMS_MULTIFILE ? [] : [viteSingleFile({ removeViteModuleLoader: true })];
+  const pack = process.env.UBMS_MULTIFILE || process.env.UBMS_UNPACKED ? [] : [packSingleFile()];
   return {
     base: './',
     define: {
@@ -61,13 +70,16 @@ export default defineConfig(({ command }) => {
       __APP_REPOSITORY__: JSON.stringify(repoUrl),
       __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)),
     },
-    plugins: [...(process.env.UBMS_MULTIFILE ? [] : [viteSingleFile({ removeViteModuleLoader: true })]), appFileCopy],
+    // Order matters: the packer works on the HTML file that vite-plugin-singlefile writes.
+    plugins: [sharedCatalogKeys({ dirs: catalogDirs }), ...singleFile, ...pack, appFileCopy],
     build: {
       target: 'es2022',
       outDir: '../../dist',
       emptyOutDir: true,
       assetsInlineLimit: 100_000_000,
       cssCodeSplit: false,
+      // The single file has no module preload links, so the polyfill for them is dead code.
+      modulePreload: { polyfill: false },
       reportCompressedSize: false,
     },
     server: {

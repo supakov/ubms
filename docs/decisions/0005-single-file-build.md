@@ -8,6 +8,10 @@ manifest and a network-first service worker (`apps/web/public/sw.js`, copied nex
 loader imports each plugin from a Blob URL (`apps/web/src/plugins.js`), the one dynamic import;
 it creates no extra build files.
 
+Note, 2026-12-08: the app script inside the file is stored compressed and unpacked by a small
+start script when the page opens, and the catalogs share one key list; see
+[0012](0012-packed-single-file.md).
+
 ## Context
 
 The app must work without internet access, including on phones in a garage or on a boat, and be

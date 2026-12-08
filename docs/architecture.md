@@ -257,6 +257,9 @@ is stored per device: in IndexedDB (`ubms-history`) in the browser, in files in 
 Vite builds one HTML file with all scripts, styles, icons and translations inlined
 (`vite-plugin-singlefile`). Hash routing keeps it working from `file://`, from any static host
 and in a Tauri webview. See [decisions/0005-single-file-build.md](decisions/0005-single-file-build.md).
+The build plugins in `apps/web/build` store the key list of the catalogs once and pack the app
+script (gzip in a text block, unpacked by a small start script when the page opens), see
+[decisions/0012-packed-single-file.md](decisions/0012-packed-single-file.md).
 
 ## Desktop
 

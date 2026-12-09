@@ -170,6 +170,10 @@ function removeLeftoverProfiles() {
 
 removeLeftoverProfiles();
 const profile = mkdtempSync(path.join(tmpdir(), PROFILE_PREFIX));
+// The browser's own temporary folders (Edge leaves an importer folder and updater downloads behind
+// on Windows) go inside the profile, so they are removed with it instead of piling up in TEMP.
+const browserTemp = path.join(profile, 'temp');
+mkdirSync(browserTemp);
 
 // Headless only: never start a visible browser window.
 const browser = spawn(
@@ -181,6 +185,7 @@ const browser = spawn(
     '--no-default-browser-check',
     '--disable-extensions',
     '--disable-background-networking',
+    '--disable-component-update',
     '--hide-scrollbars',
     '--mute-audio',
     '--lang=en-US',
@@ -193,7 +198,13 @@ const browser = spawn(
     ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
     'about:blank',
   ],
-  { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
+  {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+    // Windows reads TMP and TEMP. TMPDIR is left alone: on macOS the longer path would push the
+    // browser's socket path past its length limit.
+    env: { ...process.env, TMP: browserTemp, TEMP: browserTemp },
+  },
 );
 
 /** The end of the browser's error output, shown when it does not start. */

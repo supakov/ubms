@@ -1,6 +1,6 @@
 {
   "name": "@ubms/desktop",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "ubms desktop app (Tauri 2): the web app with native Bluetooth and serial ports.",
   "license": "MIT",

@@ -22,7 +22,8 @@ npm run i18n:check   # translation coverage and consistency
 window appears. It opens the built file, runs the demo mode for every driver with a simulator,
 visits every screen at phone and desktop sizes, and fails on console errors. At the end it ends
 every browser process that still uses the profile (`ubms-smoke-*` in the temp folder) and
-removes the profile. At the start it removes profiles that earlier runs left behind: one that no
+removes the profile. The browser gets a temp folder inside the profile, so its own temporary
+folders go with it. At the start it removes profiles that earlier runs left behind: one that no
 browser process uses (a run that was killed), or one older than six hours.
 
 ## Production build

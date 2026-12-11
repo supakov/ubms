@@ -387,7 +387,7 @@ test('snapshot: balancer fields only, temperature slots 7 and 8 are not temperat
   assert.equal(on.voltage, 53.3);
   assert.deepEqual(on.temperatures, [{ id: 'board', label: 'Board temperature', value: 28, kind: 'board' }]);
   assert.equal(on.balancingActive, false);
-  assert.equal(on.balanceCurrent, 0);
+  assert.equal('balanceCurrent' in on, false, 'the neutral 0 A of 0x0040 is no measurement');
   assert.deepEqual(on.switches, { balance: true });
   assert.deepEqual(on.alarms, []);
   assert.equal(on.extra?.balancer.value, 'Idle');
@@ -415,7 +415,10 @@ test('snapshot: balancer fields only, temperature slots 7 and 8 are not temperat
   // The 80 register read (UART) carries the balance block.
   const status80 = P.parseStatus(P.encodeReadResponse([...regs.slice(0, 62), ...P.registersOf(frameOf('bal-rx-block003e')), ...new Array(9).fill(0)]));
   assert.equal(status80.balance.balanceCurrent, 0);
-  assert.equal(balancerSnapshot(status80).balanceCurrent, 0);
+  assert.equal('balanceCurrent' in balancerSnapshot(status80), false);
+  // A value other than the neutral one is published.
+  assert.equal(balancerSnapshot(st, { balance: P.balanceFromRegisters([0, 0, 30650, 0, 0, 0, 0, 0, 0]) }).balanceCurrent, 0.65);
+  assert.equal(balancerSnapshot(st, { balance: P.balanceFromRegisters([0, 0, 29900, 0, 0, 0, 0, 0, 0]) }).balanceCurrent, -0.1);
   // Balance current: unverified scale, 0 and 0xFFFF mean not available.
   assert.equal(P.balanceFromRegisters([0, 0, 30650, 0, 0, 0, 0, 0, 0]).balanceCurrent, 0.65);
   assert.equal(P.balanceFromRegisters([0, 0, 0, 0, 0, 0, 0, 0, 0]).balanceCurrent, null);
@@ -811,10 +814,12 @@ test('poll: lost switch replies pause the switch block, a stale switch is not sh
   await polls(1);
   assert.equal(driver.lastSnapshot?.switches, undefined, 'two lost reads: the block is paused, no stale switch');
   const reads = switchReads();
+  const balanceReads = () => sim.received.filter((f) => hex(f).toUpperCase() === byId('bal-tx-read-block003e').hex).length;
+  const balance = balanceReads();
   await polls(15);
   assert.equal(switchReads(), reads, 'skipped for 15 polls');
   assert.equal(driver.lastSnapshot?.switches, undefined);
-  assert.equal(typeof driver.lastSnapshot?.balanceCurrent, 'number', 'the balance block is still read');
+  assert.equal(balanceReads(), balance + 15, 'the balance block is still read');
   await polls(1);
   assert.equal(switchReads(), reads + 1, 'tried again after the pause');
   await polls(15);

@@ -342,7 +342,8 @@ export class ViewOverview extends AppView {
             icon="clock"
             .value=${hoursDuration(time)}
           ></ui-stat>`
-        : nothing}`;
+        : nothing}
+      ${this.#balanceTile(s)}`;
   }
 
   /**
@@ -358,6 +359,7 @@ export class ViewOverview extends AppView {
           ${s.power != null
             ? html`<ui-stat label=${t('Power')} icon="bolt" .value=${num(s.power, autoDecimals(s.power, 1), { signed: true })} unit="W" tone=${currentTone}></ui-stat>`
             : nothing}
+          ${this.#balanceTile(s)}
           ${s.capacityRemaining !== undefined
             ? html`<ui-stat
                 label=${t('Remaining')}
@@ -369,6 +371,24 @@ export class ViewOverview extends AppView {
             : s.cellStats
               ? html`<ui-stat label=${t('Cell difference')} icon="cells" .value=${num(s.cellStats.delta * 1000, 0)} unit="mV"></ui-stat>`
               : nothing}`;
+  }
+
+  /**
+   * Balance current of every device that reports one (balancers, BMS with an active balancer),
+   * with the balancing state as hint.
+   * @param {import('@ubms/bms-core/model').BmsSnapshot} s
+   */
+  #balanceTile(s) {
+    if (s.balanceCurrent === undefined) return nothing;
+    const hint = s.balancingActive === undefined ? '' : s.balancingActive ? t('Balancing now') : t('Not balancing');
+    return html`<ui-stat
+      label=${t('Balance current')}
+      icon="balance"
+      .value=${num(s.balanceCurrent, 3, { signed: true })}
+      unit="A"
+      hint=${hint}
+      tone=${s.balancingActive ? 'warn' : ''}
+    ></ui-stat>`;
   }
 
   /**
@@ -449,12 +469,8 @@ export class ViewOverview extends AppView {
           </div>`;
         })}
       </div>
-      ${s.balancingActive !== undefined
-        ? html`<div class="muted" style="margin-top:10px;font-size:.85rem">
-            ${s.balancingActive ? t('Balancing now') : t('Not balancing')}${s.balanceCurrent !== undefined && s.balancingActive
-              ? html` · ${num(s.balanceCurrent, 3, { signed: true })} A`
-              : nothing}
-          </div>`
+      ${s.balancingActive !== undefined && s.balanceCurrent === undefined
+        ? html`<div class="muted" style="margin-top:10px;font-size:.85rem">${s.balancingActive ? t('Balancing now') : t('Not balancing')}</div>`
         : nothing}
     </section>`;
   }
@@ -529,7 +545,7 @@ export class ViewOverview extends AppView {
     </section>`;
   }
 
-  /** Sparklines of the last ten minutes: power in and out, current, voltage. */
+  /** Sparklines of the last ten minutes: power in and out, current, balance current, voltage. */
   #trend() {
     const h = this.ctrl.session.history;
     const win = 10 * 60 * 1000;
@@ -539,6 +555,7 @@ export class ViewOverview extends AppView {
       { label: t('Input power'), points: h.series('input', win), decimals: 0, unit: 'W', zero: true, tone: 'charge' },
       { label: t('Output power'), points: h.series('output', win), decimals: 0, unit: 'W', zero: true, tone: 'discharge' },
       { label: t('Current'), points: current, decimals: 1, unit: 'A', zero: true, tone: last > 0.15 ? 'charge' : last < -0.15 ? 'discharge' : '' },
+      { label: t('Balance current'), points: h.series('balanceCurrent', win), decimals: 2, unit: 'A', zero: true, tone: 'warn' },
       { label: t('Voltage'), points: h.series('voltage', win), decimals: 2, unit: 'V', zero: false, tone: undefined },
     ].filter((r) => r.points.length > 2);
     if (!rows.length) return nothing;

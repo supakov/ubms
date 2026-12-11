@@ -15,6 +15,7 @@ import { round, portTotals } from './model.js';
  * @property {number} [tempMax]
  * @property {number} [input] power station input power, W
  * @property {number} [output] power station output power, W
+ * @property {number} [balanceCurrent] A
  */
 export class HistoryBuffer {
   /** @param {number} [capacity] number of points kept */
@@ -39,6 +40,7 @@ export class HistoryBuffer {
       tempMax: temps.length ? Math.max(...temps) : undefined,
       input: flow.input,
       output: flow.output,
+      balanceCurrent: s.balanceCurrent,
     });
     if (this.points.length > this.capacity) this.points.splice(0, this.points.length - this.capacity);
   }
@@ -198,13 +200,13 @@ export function chartedExtras(extra) {
 export const HISTORY_GROUPS = /** @type {HistoryGroup[]} */ ([
   { id: 'voltage', label: msg('Voltage'), unit: 'V' },
   { id: 'current', label: msg('Current'), unit: 'A' },
+  { id: 'balance', label: msg('Balance current'), unit: 'A' },
   { id: 'power', label: msg('Power'), unit: 'W' },
   { id: 'flow', label: msg('Input and output power'), unit: 'W' },
   { id: 'soc', label: msg('State of charge'), unit: '%' },
   { id: 'cells', label: msg('Cell voltages'), unit: 'V' },
   { id: 'cellDelta', label: msg('Cell difference'), unit: 'mV' },
   { id: 'temperature', label: msg('Temperatures'), unit: '°C' },
-  { id: 'balance', label: msg('Balance current'), unit: 'A' },
   { id: 'capacity', label: msg('Remaining capacity'), unit: 'Ah' },
 ]);
 

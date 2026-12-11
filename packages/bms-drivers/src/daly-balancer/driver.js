@@ -6,6 +6,7 @@ import { gattProfile, serialProfile } from '../common/links.js';
 import { clamp, codedError, compact, errorText, h4, isSerialLink, isTimeout, logNames, orNoAnswer, waitUntil } from '../common/util.js';
 import {
   BLOCK,
+  CURRENT_ZERO,
   FN,
   REG,
   VARIANT,
@@ -134,12 +135,12 @@ function stateLabel(active, switchOn) {
 
 /**
  * Unified snapshot of a balancer (spec 6.8): cells, the total voltage register, the counted
- * temperatures, the balancing state, the balance current of the balance block (unverified scale),
- * the switch, alarms of the fault registers, a non-zero fault code (classic byte 7, spec 9.2), and
- * the balancing configuration of the last settings read as extra values. No current, power, SOC,
- * capacity, cycles or MOSFET states: the balancer has no current sensor and no MOSFETs (fixed
- * values, spec 6.1). No per cell balancing flags until a capture of an active balancer confirms
- * 0x003E / 0x003F (spec 6.2).
+ * temperatures, the balancing state, the balance current of the balance block (unverified scale,
+ * left out when it reads the neutral 0 A), the switch, alarms of the fault registers, a non-zero
+ * fault code (classic byte 7, spec 9.2), and the balancing configuration of the last settings read
+ * as extra values. No current, power, SOC, capacity, cycles or MOSFET states: the balancer has no
+ * current sensor and no MOSFETs (fixed values, spec 6.1). No per cell balancing flags until a
+ * capture of an active balancer confirms 0x003E / 0x003F (spec 6.2).
  * @param {Record<string, any>} st parsed status (parseStatus)
  * @param {{ balance?: Record<string, any> | null, switchBlock?: Record<string, any> | null, settings?: Record<string, any> | null }} [blocks]
  * @returns {Omit<BmsSnapshot, 'timestamp'>}
@@ -147,7 +148,11 @@ function stateLabel(active, switchOn) {
 export function balancerSnapshot(st, { balance = null, switchBlock = null, settings = null } = {}) {
   const switchOn = /** @type {boolean | undefined} */ (switchBlock?.balancerSwitch);
   const active = st.balancingState !== 0;
-  const current = balance?.balanceCurrent ?? st.balance?.balanceCurrent;
+  const block = balance ?? st.balance;
+  // 0x0040 read the neutral 30000 in every capture, and a user saw a constant 0 A in ubms while the
+  // Daly app showed a balance current (2026-12-11). A neutral value cannot be told apart from a
+  // register this firmware does not use, so it is no measurement (ubms choice, spec 6.2).
+  const current = block?.balanceCurrentRaw === CURRENT_ZERO ? null : block?.balanceCurrent;
   /** @type {Record<string, ExtraValue>} */
   const extra = { balancer: { label: msg('Balancer state'), value: stateLabel(active, switchOn) } };
   if (st.faultCode) extra.faultCode = { label: msg('Fault code'), value: st.faultCode, decimals: 0 };

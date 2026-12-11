@@ -75,7 +75,7 @@ test('HISTORY_SERIES pick values and convert the cell difference to mV', () => {
   }
   assert.deepEqual(
     HISTORY_GROUPS.map((g) => g.id),
-    ['voltage', 'current', 'power', 'flow', 'soc', 'cells', 'cellDelta', 'temperature', 'balance', 'capacity'],
+    ['voltage', 'current', 'balance', 'power', 'flow', 'soc', 'cells', 'cellDelta', 'temperature', 'capacity'],
   );
 });
 
@@ -214,11 +214,12 @@ test('HistoryBuffer still keeps short trends', () => {
   const b = new HistoryBuffer(2);
   b.push(deriveSnapshot({ timestamp: 1, voltage: 1 }));
   b.push(deriveSnapshot({ timestamp: 2, voltage: 2 }));
-  b.push(deriveSnapshot({ timestamp: 3, voltage: 3 }));
+  b.push(deriveSnapshot({ timestamp: 3, voltage: 3, balanceCurrent: -0.25 }));
   assert.deepEqual(b.series('voltage'), [
     { t: 2, v: 2 },
     { t: 3, v: 3 },
   ]);
+  assert.deepEqual(b.series('balanceCurrent'), [{ t: 3, v: -0.25 }]);
 });
 
 test('charted extra values: recorded under x, own series and group, labels from the meta', () => {

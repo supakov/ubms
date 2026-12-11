@@ -310,13 +310,13 @@ Offset in the 9 register reply = 3 + 2 × (r − 0x003E); in an 80 register stat
 | --- | --- | --- | --- | --- |
 | 0x003E | 3–4 | balancing bits cells 1–16 ([SY] inferred); vendor list: remaining mileage 0.1 km | 0 | **unverified**, never non-zero |
 | 0x003F | 5–6 | balancing bits cells 17–32 ([SY]); vendor list: reserved | 0 | **unverified** |
-| 0x0040 | 7–8 | balance current, (raw − 30000) × 0.001 A ([SY]) | 30000 (0 A) | **unverified** scale and sign; publish `balanceCurrent` only from this register. A raw 0 or 0xFFFF (−30 A or +35.5 A, impossible for a 1 A balancer) is treated as "not available" (ubms choice) |
+| 0x0040 | 7–8 | balance current, (raw − 30000) × 0.001 A ([SY]) | 30000 (0 A) | **unverified** scale and sign; publish `balanceCurrent` only from this register. A raw 0 or 0xFFFF (−30 A or +35.5 A, impossible for a 1 A balancer) is treated as "not available" (ubms choice). As implemented, the neutral 30000 is not published either: no capture shows another value, and a user saw a constant 0 A in ubms while the Daly app showed a balance current (report of 2026-12-11), so a neutral value cannot be told apart from a register the firmware does not use (ubms choice) |
 | 0x0041 | 9–10 | unknown | 0 | |
 | 0x0042 | 11–12 | MOSFET temperature +40 on newer BMS firmware | 0xFFFF (not available) | ignore on a balancer |
 | 0x0043 | 13–14 | board temperature +40 ([SY]) | 0; [CEPR] 4.5: "reads 0 on a balancer: use 0x0020" | ignore |
 | 0x0044–0x0046 | 15–20 | unknown | 0 | |
 
-The app shows "Balance current" and "Balance position" (the cell being balanced) on its balancer page ([IMG], [SW11] 7) and the owner of [SNOOP] asked for both sensors ([SY25]). Their registers are probably in this block, but no capture of an active balancer exists (**unverified**).
+The app shows "Balance current" and "Balance position" (the cell being balanced) on its balancer page ([IMG], [SW11] 7) and the owner of [SNOOP] asked for both sensors ([SY25]). Their registers are probably in this block or in 0x00DF (6.6), but no capture of an active balancer exists (**unverified**). A protocol log of a balancer while it balances, together with the value the app shows at that time, would settle it.
 
 ### 6.3 Settings block (read 41 registers from 0x0080)
 
@@ -396,7 +396,7 @@ Only 0x00CF changed between the reads before and after the switch write ([SNOOP]
 | `voltage` | 0x0028 | × 0.1 V |
 | `temperatures` | 0x0020.., count 0x0032 (clamp 8) | one entry per counted slot, raw − 40; the first is the board sensor ([CEPR] 4.5), id `board`, the others `t2`..`t8`; a value above 150 °C is dropped (a voltage register read as a temperature, pitfall 2; ubms choice) |
 | `balancingActive` | 0x0034 | ≠ 0 (section 9.1) |
-| `balanceCurrent` | 0x0040 (balance block or 80 register read) | (raw − 30000) × 0.001 A, **unverified** |
+| `balanceCurrent` | 0x0040 (balance block or 80 register read) | (raw − 30000) × 0.001 A, **unverified**; left out when the register reads 0, 30000 or 0xFFFF (6.2) |
 | `switches.balance` | 0x00CF | 1 = on |
 | `alarms` | 0x003A–0x003D | section 9.2 |
 | `extra.faultCode` | high byte of 0x003D (classic byte 7) | numeric value, shown only when not 0 (section 9.2) |

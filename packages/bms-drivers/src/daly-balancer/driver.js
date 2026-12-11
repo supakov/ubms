@@ -6,6 +6,7 @@ import { gattProfile, serialProfile } from '../common/links.js';
 import { clamp, codedError, compact, errorText, h4, isSerialLink, isTimeout, logNames, orNoAnswer, waitUntil } from '../common/util.js';
 import {
   BLOCK,
+  CURRENT_ZERO,
   FN,
   REG,
   VARIANT,
@@ -22,7 +23,7 @@ import {
   reverseText,
   settingsSignature,
   statusProblem,
-  statusSignature,
+  statusSignatureMisses,
 } from './protocol.js';
 import { buildDalyBalancerSchema, decodeBalancerSettings, rawSettingValue } from './settings.js';
 import { createDalyBalancerSimulator } from './simulator.js';
@@ -333,6 +334,9 @@ export class DalyBalancerDriver extends ChannelDriver {
   /**
    * Read only probe (spec 11.3): the 62 register status read, then the settings read. Nothing else
    * is sent: no clock write, no `HiLink`, no AT command, no A5 frame, no 0x81 probe (spec 5.3).
+   * A status with a current is a BMS. Otherwise the current limits of the settings block decide;
+   * the rest of the status signature (SOC, capacity, cycles, MOSFETs, state) was 0 on one captured
+   * firmware only and decides only when the settings block does not answer.
    * @param {{ timeout?: number }} [opts]
    */
   async probe({ timeout = 2500 } = {}) {
@@ -351,10 +355,12 @@ export class DalyBalancerDriver extends ChannelDriver {
         this.log?.event(`Daly balancer probe: implausible status (${problem})`);
         return null;
       }
-      if (!statusSignature(st)) {
-        this.log?.event('Daly D2 device reports current, SOC, capacity, cycles or MOSFET states: a BMS, left to the Daly BMS driver');
+      // A balancer has no current sensor: 0x0029 holds the neutral 30000 (0 A).
+      if (st.currentRaw !== CURRENT_ZERO) {
+        this.log?.event(`Daly D2 device reports a current (${h4(REG.CURRENT)} = ${st.currentRaw}): a BMS, left to the Daly BMS driver`);
         return null;
       }
+      const misses = statusSignatureMisses(st);
       let confidence = 0.7;
       try {
         const s = parseSettings(await this.#read(BLOCK.SETTINGS, { timeout: perTry, retries: 1 }));
@@ -362,11 +368,17 @@ export class DalyBalancerDriver extends ChannelDriver {
           this.log?.event(`Daly D2 device with current limits ${s.currentLimitsRaw.join(', ')}: a BMS, left to the Daly BMS driver`);
           return null;
         }
+        // Logged so that a protocol log shows how the status of another firmware differs.
+        if (misses.length) this.log?.event(`Daly balancer probe: no current limits; status fields differ from the captured balancer (${misses.join(', ')})`);
         this.settings = s;
         confidence = 1;
       } catch (err) {
         if (!isTimeout(err) && !isRejected(err)) {
           this.logWarn(`Daly balancer probe: ${errorText(err)}`);
+          return null;
+        }
+        if (misses.length) {
+          this.log?.event(`Daly D2 device without a settings reply reports ${misses.join(', ')}: a BMS, left to the Daly BMS driver`);
           return null;
         }
         this.log?.event('Daly balancer probe: no settings reply, detected by the status signature only');
@@ -528,6 +540,10 @@ export const dalyBalancerDefinition = {
   description: msg(
     'Daly smart active balancers (1 A, 3 to 24 cells) over the Daly Bluetooth module or the UART port: cell voltages, board temperature, balancing state, balancer switch, start voltage, start difference and sleep time.',
   ),
+  // `daly-modbus` reads a balancer as an idle BMS with 0 A (spec 11.5). Probe the balancer first
+  // also when Daly Modbus is chosen in the type selector or remembered for a recent device. Not
+  // before the classic `daly`: a classic-only BMS would wait for two balancer timeouts each time.
+  probeBefore: ['daly-modbus'],
   links: {
     ble: {
       profiles: [BLE_PROFILE],

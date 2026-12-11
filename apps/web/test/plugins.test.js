@@ -193,6 +193,8 @@ test('validation: bad definitions are rejected with a reason', () => {
     [valid({ demo: { name: 'x' } }), /must be a function/],
     [valid({ demo: { create: () => ({}) } }), /is not valid/],
     [valid({ experimental: 'yes' }), /is not valid/],
+    [valid({ probeBefore: 'acme-bms' }), /is not valid/],
+    [valid({ probeBefore: [''] }), /is not valid/],
   ];
   for (const [def, expected] of cases) {
     const p = validateDefinition(def, taken, families);
@@ -203,6 +205,7 @@ test('validation: bad definitions are rejected with a reason', () => {
   for (const deviceType of ['balancer', 'meter', 'powerstation']) assert.equal(validateDefinition(valid({ deviceType }), taken, families), null, deviceType);
   assert.equal(validateDefinition(valid({ links: { serial: { profiles: [{ id: 's', baudRate: 9600, dataBits: 8, stopBits: 1, parity: 'none' }], autoDetect: false } } })), null);
   assert.equal(validateDefinition(valid({ family: 'jk' }), taken, families), null, 'a plugin may add a driver to a built-in family');
+  assert.equal(validateDefinition(valid({ probeBefore: ['acme-bms'] }), taken, families), null);
   const p = validateDefinition(valid({ links: { ble: { profiles: [{ id: 'x', service: 'zz', notify: 1, write: 1 }] } } }));
   assert.deepEqual(p?.params, { id: 'acme-ble', field: 'links.ble.profiles[0].service' }, 'the reason names the field');
 });

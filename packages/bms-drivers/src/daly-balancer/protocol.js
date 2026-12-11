@@ -407,20 +407,39 @@ export function parseStatus(frame) {
 }
 
 /**
+ * Fields of the status signature (spec 11.3 step 3): parsed key, register and the value on the
+ * captured balancer.
+ * @type {ReadonlyArray<readonly [string, number, number]>}
+ */
+const SIGNATURE_FIELDS = Object.freeze([
+  ['currentRaw', REG.CURRENT, CURRENT_ZERO],
+  ['socRaw', REG.SOC, 0],
+  ['remainingCapacityRaw', REG.REMAINING, 0],
+  ['cycles', REG.CYCLES, 0],
+  ['chargeMosRaw', REG.CHARGE_MOS, 0],
+  ['dischargeMosRaw', REG.DISCHARGE_MOS, 0],
+  ['chargeDischargeState', REG.CHARGE_STATE, 0],
+]);
+
+/**
+ * Status fields that differ from the balancer signature, as `0x002A = 1000` texts for the protocol
+ * log (empty when the signature holds).
+ * @param {Record<string, any>} st parsed status
+ * @returns {string[]}
+ */
+export function statusSignatureMisses(st) {
+  return SIGNATURE_FIELDS.filter(([key, , value]) => st[key] !== value).map(([key, reg]) => `${h4(reg)} = ${st[key]}`);
+}
+
+/**
  * Status signature of a balancer (spec 11.3 step 3): no current (30000), SOC, remaining capacity,
  * cycles, charge state and MOSFET flags all 0. A Daly BMS fills these fields with measured values.
+ * Only the current is a hardware fact (a balancer has no current sensor); the other fields were 0
+ * on the captured firmware, so the probe needs them only when the settings block does not answer.
  * @param {Record<string, any>} st parsed status
  */
 export function statusSignature(st) {
-  return (
-    st.currentRaw === CURRENT_ZERO &&
-    st.socRaw === 0 &&
-    st.remainingCapacityRaw === 0 &&
-    st.cycles === 0 &&
-    st.chargeMosRaw === 0 &&
-    st.dischargeMosRaw === 0 &&
-    st.chargeDischargeState === 0
-  );
+  return statusSignatureMisses(st).length === 0;
 }
 
 /**

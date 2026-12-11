@@ -44,6 +44,10 @@ import { msg } from './msg.js';
  * @property {{ ble?: BleRequirements, serial?: SerialRequirements }} links
  * @property {(ctx: DriverContext) => BaseDriver} create
  * @property {boolean} [experimental]
+ * @property {string[]} [probeBefore] ids of definitions registered after this one that also accept
+ *   its devices, for example a BMS driver that reads a balancer as an idle BMS. Detection probes
+ *   this definition first even when one of them is chosen on its own (the type selector or a
+ *   recent device), as automatic detection does by registration order
  *
  * @typedef {Object} DriverContext
  * @property {import('@ubms/transport').Link} link an open link

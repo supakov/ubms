@@ -86,7 +86,7 @@ The simulator answers like the captured unit (register values of 6.1 to 6.6, rev
 | Version strings | `T00K_321042_11` / `H2.0_103R_309F9F` (aiobmsble BMS) | `B002_111132_03` / `E303-032DG-SMB` | [AIO], [SNOOP] |
 | Request the app sends after the first data | none special | the app reads 0x003E (9), 0x00CC (5), 0x00DF (17) on its balancer page | [SNOOP] |
 
-The decisive differences for detection are the fixed current, SOC, capacity, cycle and MOSFET fields of the status block and the zero current limits of the settings block (section 11.3).
+The decisive differences for detection are the fixed current of the status block and the zero current limits of the settings block; the other fixed status fields decide only when the settings block does not answer (section 11.3).
 
 ## 2. Physical links
 
@@ -523,19 +523,19 @@ The probe writes only the two read requests below. It must not send the app's cl
 
 1. Send `D2 03 00 00 00 3E D7 B9`. Wait for a reassembled frame `D2 03 7C`, 129 bytes, valid CRC: BLE 1.5 s, serial 1.2 s. Without a frame send it once more (some Daly modules drop the first request after connecting, [DALY] 11.2; the balancer of [SNOOP] answered the first one). No frame: return null.
 2. Plausibility: 1 ≤ 0x0031 ≤ 32 (balancers are sold for 3–24 cells, [BAL1A]), every counted cell ≤ 5000 mV, at least one counted cell ≥ 1000 mV, 0x0032 ≤ 8. Do not reject a counted cell near 0 mV: an open sense lead or a wrong cell count reads 0 and must stay visible so that the user can fix it (same reasoning as [JK balancer RS485 probe](jk-balancer.md#112-rs485-probe)). Failure: return null.
-3. Status signature: 0x0029 = 30000 and 0x002A = 0 and 0x0030 = 0 and 0x0033 = 0 and 0x0035 = 0 and 0x0036 = 0 and 0x002F = 0. Any other value: return null (a BMS; vectors `bms-rx-status62-*`, `bms-rx-status80-blue-series`).
-4. Settings signature: send `D2 03 00 80 00 29 96 5F` (same timeouts, one retry), expect `D2 03 52`, 87 bytes, valid CRC. If 0x0093..0x0096 are all 30000 (no current limits): balancer, confidence 1. If any of them differs: return null (a BMS that happens to be idle with both MOSFETs off, SOC 0 and no cycles; vector `bms-rx-settings-4s`). If no reply: balancer with confidence 0.7 (status signature only).
+3. Current: 0x0029 = 30000 (0 A). A balancer has no current sensor, so any other value is a BMS: return null (vectors `bms-rx-status62-aiobmsble`, `bms-rx-status80-blue-series`). The status signature is 0x0029 = 30000 and 0x002A = 0 and 0x0030 = 0 and 0x0033 = 0 and 0x0035 = 0 and 0x0036 = 0 and 0x002F = 0; apart from the current, these values were seen on one firmware only (1.4), so they decide only in step 4 when the settings block does not answer.
+4. Settings signature: send `D2 03 00 80 00 29 96 5F` (same timeouts, one retry), expect `D2 03 52`, 87 bytes, valid CRC. If 0x0093..0x0096 are all 30000 (no current limits): balancer, confidence 1, whatever the other status fields hold (the driver logs the fields that differ from the status signature, so a protocol log of another firmware shows them). If any of them differs: return null (an idle Daly BMS, vectors `bms-rx-status62-8s-idle`, `bms-rx-status62-24s`, `bms-rx-status62-4s-idle-uart` with `bms-rx-settings-4s`). If no reply: balancer with confidence 0.7 when the whole status signature holds, otherwise return null (the driver logs the fields that differ).
 5. Result: `{ variant: 'DALY_BALANCER_D2', confidence, info: { vendor: 'Daly BMS', protocol } }`. Keep the settings reply as the first settings read.
 
-As implemented: the time per attempt is the value above, shortened to the probe timeout of the session when that is smaller (at least 0.4 s), so a silent device costs two attempts (3 s BLE, 2.4 s serial with the default session timeout of 2.5 s). An exception reply (function 0x83) to the status read returns null; one to the settings read is treated like no reply (confidence 0.7).
+As implemented: the time per attempt is the value above, shortened to the probe timeout of the session when that is smaller (at least 0.4 s), so a silent device costs two attempts (3 s BLE, 2.4 s serial with the default session timeout of 2.5 s). An exception reply (function 0x83) to the status read returns null; one to the settings read is treated like no reply (step 4).
 
-The signature rests on one settings capture and three status captures of one firmware plus the cepr reports (**unverified** for other firmware); a balancer that fails it falls through to `daly-modbus`, which shows it as a BMS with zero current, so the failure mode is visible and harmless.
+The signature rests on one settings capture and three status captures of one firmware plus the cepr reports (**unverified** for other firmware). Until 2026-12-11 the probe required the whole status signature before it read the settings block; a user reported a Daly balancer that ubms showed as a BMS with a current of 0 A, without a protocol log, so which check failed is not known. Since then the settings block decides when it answers (step 4). A balancer that still fails falls through to `daly-modbus`, which shows it as a BMS with zero current: the failure mode stays visible and harmless, and the probe events in the protocol log name the reason.
 
 ### 11.4 Rejecting foreign devices
 
 | Device | What happens |
 | --- | --- |
-| Daly D2 BMS | answers step 1, fails step 3 (current, SOC, MOSFETs, cycles) or step 4 (current limits) |
+| Daly D2 BMS | answers step 1, fails step 3 (a current) or step 4 (current limits; without a settings reply the SOC, capacity, cycles, MOSFETs or state of the status signature) |
 | Daly classic-only BMS (A5) | ignores D2 requests ([DALY] 11.2): two timeouts |
 | Daly 0x81 map packs | no D2 answer documented: timeouts |
 | Other devices on 0xFFF0 or a serial adapter | no `D2 03 7C` frame with a valid CRC: timeouts; the D2 read request changes no state on any documented device |
@@ -549,7 +549,9 @@ Reasons:
 
 - `daly-modbus` accepts a balancer: its D2 probe checks only the frame and the cell plausibility ([DALY] 11.2, `daly-modbus` probe), and the balancer passes it. Registered after it, the balancer driver would never run for a Daly name in automatic detection. This is the same arrangement as `jk-balancer-ble` before `jk-ble` ([jk-balancer.md](jk-balancer.md) 11.1).
 - `daly` (classic) must come after the balancer on serial: balancers answer classic 0x90 and 0x94 on the UART ([MG], [AC97]) and the classic driver would take them and then stall on 0x93 ([BM239]).
-- Cost: a Daly D2 BMS pays one extra 62 register read (63–501 ms on BLE in [SNOOP]); a classic-only Daly device or an 0x81 pack pays up to two balancer timeouts (3 s on BLE, 2.4 s on serial) before `daly-modbus` starts.
+- Cost: a Daly D2 BMS pays one extra 62 register read (63–501 ms on BLE in [SNOOP]), and an idle one (exactly 0 A) also the settings read; a classic-only Daly device or an 0x81 pack pays up to two balancer timeouts (3 s on BLE, 2.4 s on serial) before `daly-modbus` starts.
+
+A single protocol choice skips registration order: "Daly Modbus" in the type selector, or a recent device that was last connected with `daly-modbus` (the app reconnects recent devices with their remembered driver). The balancer definition therefore names `daly-modbus` in `probeBefore` (`packages/bms-core/src/driver.js`): the registry puts the balancer in front of a `daly-modbus` choice on both links, so a balancer that an earlier version took for a BMS is found on the next reconnect. The same costs apply to such a choice. The balancer does not name the classic `daly`: on BLE the balancer does not answer A5 ([SNOOP]), and every reconnect of a classic-only BMS would wait for two balancer timeouts. On serial, a balancer with "Daly classic (A5)" chosen by hand is still taken by the classic driver.
 
 Alternative if that delay matters: register the balancer after `daly-modbus` and before `daly`, and make the `daly-modbus` probe return null for the status signature of 11.3 in automatic detection (`statusSignature` in `daly-balancer/protocol.js`). This needs a change in the `daly-modbus` driver and is not required.
 
@@ -557,7 +559,7 @@ The type selector names a family after the vendor of its first registered defini
 
 ## 12. Pitfalls and quirks
 
-1. **`daly-modbus` takes balancers.** It decodes a balancer as a BMS with 0 A, SOC 0 % and both MOSFETs off (11.5).
+1. **`daly-modbus` takes balancers.** It decodes a balancer as a BMS with 0 A, SOC 0 % and both MOSFETs off (11.5). The balancer is probed before it, also when Daly Modbus is chosen or remembered (11.5).
 2. **Temperature slots 7 and 8 are not temperatures.** 0x0026 and 0x0027 repeat the total voltage and the average cell voltage ([SNOOP]); decode only the 0x0032 counted slots. A decoder that reads all eight slots reports 493 °C and 3295 °C.
 3. **Statistic registers lag the cells.** 0x002B, 0x002C, 0x0037 and 0x0038 do not match the cells of the same frame (6.1); derive them from the cells.
 4. **Cell counts of unused boards.** The settings block shows 16, 6, 6 cells on boards 1 to 3 with a board count of 1 ([SNOOP]); a sum over all three boards gives 28 instead of 16. Sum only the first 0x0082 boards, as the ubms `daly-modbus` D2 schema does (when 0x0082 holds 1 to 3).

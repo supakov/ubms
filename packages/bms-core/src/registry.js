@@ -109,7 +109,7 @@ export class DriverRegistry {
     const available = services ? new Set(services.map((s) => canonicalUuid(s))) : null;
     /** @type {Array<{ definition: DriverDefinition, profile: BleProfile, score: number }>} */
     const out = [];
-    for (const def of this.select(selection, 'ble')) {
+    for (const def of this.#detectionList(selection, 'ble')) {
       const ble = /** @type {import('./driver.js').BleRequirements} */ (def.links.ble);
       const nameMatch =
         (ble.namePatterns ?? []).some((re) => re.test(name)) || (ble.namePrefixes ?? []).some((p) => name.startsWith(p));
@@ -131,12 +131,26 @@ export class DriverRegistry {
   serialCandidates({ selection = 'auto' } = {}) {
     /** @type {Array<{ definition: DriverDefinition, profile: SerialProfile }>} */
     const out = [];
-    const explicit = this.byId.has(selection);
-    for (const def of this.select(selection, 'serial')) {
+    for (const def of this.#detectionList(selection, 'serial')) {
       // Opted out of detection (driver.js SerialRequirements.autoDetect): only an explicit choice.
-      if (def.links.serial?.autoDetect === false && !explicit) continue;
+      if (def.links.serial?.autoDetect === false && def.id !== selection) continue;
       for (const profile of def.links.serial?.profiles ?? []) out.push({ definition: def, profile });
     }
     return out;
+  }
+
+  /**
+   * Definitions to probe for a selection, in trial order: `select()`, and for a single driver the
+   * earlier registered definitions that name it in `probeBefore` (driver.js) in front of it.
+   * @param {string} selection
+   * @param {'ble'|'serial'} kind
+   */
+  #detectionList(selection, kind) {
+    const list = this.select(selection, kind);
+    const chosen = this.byId.get(selection);
+    if (!chosen || !list.length) return list;
+    const all = this.list();
+    const before = all.slice(0, all.indexOf(chosen)).filter((d) => !!d.links[kind] && (d.probeBefore ?? []).includes(chosen.id));
+    return [...before, ...list];
   }
 }

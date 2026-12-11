@@ -135,6 +135,9 @@ time, reads everything back and reports per field whether the device really took
   false` keeps a definition out of automatic and family wide serial detection, for example a CAN
   driver that needs an SLCAN USB-CAN adapter (`@ubms/transport` slcan.js): it runs only when the
   user selects it.
+- `probeBefore` (optional): ids of definitions registered later that also accept this
+  definition's devices, for example `daly-modbus`, which reads a Daly balancer as an idle BMS. See
+  auto-detection below.
 - `create(ctx)`: returns a driver instance bound to an open Link.
 - `demo` (optional): a device simulator that speaks the real protocol, used by the demo mode and
   by tests.
@@ -171,6 +174,12 @@ filtered, the UI says so and the chooser lists all devices; the user can also fo
 After connecting, the session lists the available services, ranks candidates
 (`bleCandidates()`: name matches first, then registration order) and probes them one by one on
 their GATT profile. The first driver whose probe returns a result wins.
+
+A single protocol choice (the type selector, or a recent device, which the app reconnects with
+the driver it was last connected with) skips the registration order. The registry therefore puts
+the earlier registered definitions that name the chosen one in `probeBefore` in front of it, on
+both links: with `daly-modbus` chosen, the Daly balancer is still probed first. Definitions
+registered later (plugins) are never put in front of a built-in choice.
 
 **Serial.** Browsers cannot see what is behind a USB-UART adapter, so the chooser cannot filter by
 BMS type (the UI states this). The session opens the port with each candidate profile (protocol

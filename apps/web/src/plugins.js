@@ -279,6 +279,7 @@ export function validateDefinition(def, taken = new Map(), families = new Set())
   if (!DEVICE_TYPES.includes(def.deviceType)) return problem(msg('Driver {id}: deviceType must be bms, balancer, meter or powerstation'), { id });
   if (def.description !== undefined && typeof def.description !== 'string') return invalid(id, 'description');
   if (def.experimental !== undefined && typeof def.experimental !== 'boolean') return invalid(id, 'experimental');
+  if (def.probeBefore !== undefined && !(Array.isArray(def.probeBefore) && def.probeBefore.every(isText))) return invalid(id, 'probeBefore');
   if (typeof def.create !== 'function') return problem(msg('Driver {id}: {field} must be a function'), { id, field: 'create' });
   const links = def.links;
   if (!isObject(links) || (links.ble === undefined && links.serial === undefined)) return problem(msg('Driver {id}: links needs ble or serial'), { id });

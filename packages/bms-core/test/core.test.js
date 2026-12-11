@@ -205,6 +205,38 @@ test('DriverRegistry: a serial definition with autoDetect false is tried only wh
   assert.deepEqual(ids('x-can'), ['x-can']);
 });
 
+test('DriverRegistry: probeBefore puts a definition in front of a single chosen driver', () => {
+  const ble = { profiles: [{ id: 'p', service: 0xfff0, notify: 0xfff1, write: 0xfff2 }], namePrefixes: ['DL-'], namePatterns: [/^DL-/] };
+  const serial = { profiles: [{ id: 's', baudRate: 9600 }] };
+  /** @param {string} id @param {Record<string, any>} [extra] */
+  const mk = (id, extra = {}) => ({ id, family: 'x', vendor: 'X', protocol: id, deviceType: 'bms', links: { ble, serial }, create: () => null, ...extra });
+  const reg = new DriverRegistry([
+    mk('x-balancer', { deviceType: 'balancer', probeBefore: ['x-bms', 'x-late'] }),
+    mk('x-bms'),
+    mk('x-classic'),
+    mk('x-late'),
+    mk('x-plugin', { probeBefore: ['x-bms'] }),
+  ]);
+  const ble1 = (/** @type {string} */ selection) => reg.bleCandidates({ name: 'DL-1', selection }).map((c) => c.definition.id);
+  const ser = (/** @type {string} */ selection) => reg.serialCandidates({ selection }).map((c) => c.definition.id);
+  // A type choice or a recent device naming the BMS driver still probes the balancer first.
+  assert.deepEqual(ble1('x-bms'), ['x-balancer', 'x-bms']);
+  assert.deepEqual(ser('x-bms'), ['x-balancer', 'x-bms']);
+  assert.deepEqual(ble1('x-late'), ['x-balancer', 'x-late']);
+  assert.deepEqual(ble1('x-classic'), ['x-classic'], 'not named');
+  assert.deepEqual(ble1('x-balancer'), ['x-balancer']);
+  // Only earlier registered definitions count: a later one (a plugin) never delays a built-in choice.
+  assert.ok(!ble1('x-bms').includes('x-plugin'));
+  // Automatic and family selections keep the registration order, without duplicates.
+  assert.deepEqual(ble1('auto'), ['x-balancer', 'x-bms', 'x-classic', 'x-late', 'x-plugin']);
+  assert.deepEqual(ser('family:x'), ['x-balancer', 'x-bms', 'x-classic', 'x-late', 'x-plugin']);
+  // The type selector itself still lists one definition for a single choice.
+  assert.deepEqual(reg.select('x-bms').map((d) => d.id), ['x-bms']);
+  // A balancer kept out of serial detection is not put in front of a serial choice either.
+  const reg2 = new DriverRegistry([mk('y-balancer', { probeBefore: ['y-bms'], links: { serial: { ...serial, autoDetect: false } } }), mk('y-bms')]);
+  assert.deepEqual(reg2.serialCandidates({ selection: 'y-bms' }).map((c) => c.definition.id), ['y-bms']);
+});
+
 test('noDeviceValues: a schema whose device fields all came back empty', async () => {
   const { noDeviceValues } = await import('../src/session.js');
   const { buildSchema, field } = await import('../src/settings.js');

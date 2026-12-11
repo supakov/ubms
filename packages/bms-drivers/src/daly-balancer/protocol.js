@@ -434,12 +434,23 @@ export function statusSignatureMisses(st) {
 /**
  * Status signature of a balancer (spec 11.3 step 3): no current (30000), SOC, remaining capacity,
  * cycles, charge state and MOSFET flags all 0. A Daly BMS fills these fields with measured values.
- * Only the current is a hardware fact (a balancer has no current sensor); the other fields were 0
- * on the captured firmware, so the probe needs them only when the settings block does not answer.
+ * Seen on both units with a capture ([SNOOP], [ULOG]). Only the current is a hardware fact; when
+ * another field differs, the probe still accepts the balancer version strings.
  * @param {Record<string, any>} st parsed status
  */
 export function statusSignature(st) {
   return statusSignatureMisses(st).length === 0;
+}
+
+/**
+ * Version strings of a balancer (spec 6.4, 11.3 step 5): hardware `E303-032DG-SMB` and software
+ * `B00n_nnnnnn_nn` on both units with a capture (`B002_111132_03` [SNOOP], `B001_321122_03`
+ * [ULOG]). The known Daly BMS strings differ (`T00K_321042_11` / `H2.0_103R_309F9F`, `401012`).
+ * Either string counts; other balancer firmware may use other strings (**unverified**).
+ * @param {{ softwareVersion?: string, hardwareVersion?: string }} v parsed version block
+ */
+export function versionSignature(v) {
+  return /^E303-032DG/.test(v.hardwareVersion ?? '') || /^B\d{3}_\d{6}_\d{2}$/.test(v.softwareVersion ?? '');
 }
 
 /**
@@ -511,7 +522,8 @@ export function parseSettings(frame) {
 
 /**
  * Settings signature of a balancer (spec 11.3 step 4): all four current limits 0x0093..0x0096 at
- * 30000 (0 A). A Daly BMS has real current thresholds there.
+ * 30000 (0 A), as on the unit of [SNOOP]. A Daly BMS has real current thresholds there, but so does
+ * the balancer of [ULOG]: a false result decides nothing.
  * @param {Record<string, any>} s parsed settings
  */
 export function settingsSignature(s) {

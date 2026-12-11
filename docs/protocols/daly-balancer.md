@@ -4,9 +4,9 @@ Implementation reference for the ubms Daly balancer driver: the Daly "Smart Acti
 
 This document is a companion to [daly.md](daly.md). Framing, CRC, addressing and register addresses are the same as the D2 variant of the Daly BMS; they are summarised here and the differences are written out: which registers a balancer fills, what it leaves at fixed values, how a probe tells a balancer from a BMS, and which settings are safe to write.
 
-Compiled 2026-11-19 from an HCI capture of the official Android app talking to a balancer (decoded for this document), the source code, tests and issues of the open source projects in section 13, two Daly manuals and one Daly specification. Every statement carries a source tag. **unverified** marks a value that has a single weak source, was inferred, or conflicts between sources.
+Compiled 2026-11-19 from an HCI capture of the official Android app talking to a balancer (decoded for this document), the source code, tests and issues of the open source projects in section 13, two Daly manuals and one Daly specification. Section 11.3 was revised on 2026-12-11 after a protocol log of a second unit ([ULOG]). Every statement carries a source tag. **unverified** marks a value that has a single weak source, was inferred, or conflicts between sources.
 
-Test vectors: `packages/bms-drivers/test/vectors/dalybal.json` (68 entries: 31 requests, 23 balancer replies, 7 Daly BMS frames used as negative detection cases, 7 Bluetooth module text messages). Field names written in `code` are keys of the `expected` objects in that file, in model units (V, °C, s) unless the key ends in `Raw` (register value as read) or `Register` (a register value scaled, kept to compare with the value derived from the cells). Further keys: `balancerSignature` (section 11.3), `crcValid` (section 3.4), `writable` (requests: whether ubms may send the frame), `frames` and `frameCount` (several replies in one BLE notification), `isDalyFrame: false` (module text that the frame assembler must skip). `variant` is `DALY_BALANCER_D2` for balancer frames, `DALY_BMS_D2` for BMS frames from `daly.json`, `DALY_MODBUS_81` and `DALY_CLASSIC` for the app probes of section 4.1, `BLE_MODULE_TEXT` for AT text. Every entry of that file was checked with a node script (part of the research notes, not of the repository): length per function code, CRC-16/MODBUS or A5 checksum against the declared `crcValid`, the split of multi-frame notifications, and the presence of the exact bytes in the decoded capture or in the cached copy of the cited source (68 entries, 64 CRC or checksum checks, no failure).
+Test vectors: `packages/bms-drivers/test/vectors/dalybal.json` (72 entries: 31 requests, 27 balancer replies, 7 Daly BMS frames used as negative detection cases, 7 Bluetooth module text messages). Field names written in `code` are keys of the `expected` objects in that file, in model units (V, °C, s) unless the key ends in `Raw` (register value as read) or `Register` (a register value scaled, kept to compare with the value derived from the cells). Further keys: `balancerSignature` (section 11.3), `crcValid` (section 3.4), `writable` (requests: whether ubms may send the frame), `frames` and `frameCount` (several replies in one BLE notification), `isDalyFrame: false` (module text that the frame assembler must skip). `variant` is `DALY_BALANCER_D2` for balancer frames, `DALY_BMS_D2` for BMS frames from `daly.json`, `DALY_MODBUS_81` and `DALY_CLASSIC` for the app probes of section 4.1, `BLE_MODULE_TEXT` for AT text. Every entry of that file was checked with a node script (part of the research notes, not of the repository): length per function code, CRC-16/MODBUS or A5 checksum against the declared `crcValid`, the split of multi-frame notifications, and the presence of the exact bytes in the decoded capture or in the cached copy of the cited source (68 entries, 64 CRC or checksum checks, no failure). The four entries of [ULOG] (ids ending in `-8s`, added on 2026-12-11) were checked the same way against that log (4 CRC checks, no failure).
 
 ## Contents
 
@@ -44,6 +44,7 @@ Test vectors: `packages/bms-drivers/test/vectors/dalybal.json` (68 entries: 31 r
 | Dual UART smart active balance module ("software active balance module", PCB for example DL_ZDJH-R24_V1.1) | Li-ion and LiFePO4 4–24 cells, LTO 6–24 cells, pack at least 10 V; balance current settable 0–1 A (default 1 A, ±0.1 A); balance on voltage and balance off voltage 1.5–4.5 V (lower and upper limit of the working window); balance on difference default 20 mV, settable 0.01–1.5 V; low and high temperature protection default −40 °C and 85 °C; over-discharge protection settable (below it the module sleeps after 55 s and wakes after 3600 s); UART1 and UART2 (GH1.25, 6 pins) | [SW11] 2.1, 4 |
 | Same dual UART model, figures of the older instruction | default working window 3–3.7 V and default start difference 50 mV; disabled below 1.5 V pack voltage; LTO supported | [BAL1A] 5; conflicts with the 20 mV of [SW11] (section 12, item 15) |
 | Unit of [SNOOP] | 16 cells at 3.33 V (LiFePO4), software `B002_111132_03`, hardware `E303-032DG-SMB`, Bluetooth module HiLink HLK-B40; product link of the owner: "active balancer lifepo4 16s, Daly 3 to 24s 1A smart active balancer" | [SNOOP], [SY25] |
+| Unit of [ULOG] | 8 cells at 3.43 V (LiFePO4), software `B001_321122_03`, hardware `E303-032DG-SMB`, production date 2022-06-28, advertised name `DL-` followed by 12 hex digits; the status block matches [SNOOP] field for field, but the settings block holds BMS like protection values (current limits ±250 A, pack limits 22.0–29.0 V, rated capacity 420.0 Ah, both MOSFET switches 1, 6.3) | [ULOG] |
 | Units of [CEPR] | three 24S and one 20S balancer on a Li-ion (NMC) pack, read over the UART port | [CEPR] README, 4.9 |
 | Other reported units | 15S (BLE, needed Bluetooth pairing) [BBH42]; 12S on the UART port with Daly2MQTT [D2M]; a balancer next to a Daly BMS, each on its own serial interface [MG] | [BBH42], [D2M], [MG] README |
 | 5 A model | Daly sells an "Active Balance Module (1A/5A)"; no frame or protocol statement for the 5 A model was found (**unverified**) | [DPAGE] |
@@ -77,16 +78,16 @@ The simulator answers like the captured unit (register values of 6.1 to 6.6, rev
 | --- | --- | --- | --- |
 | Framing, address, CRC, function codes | `D2 03`, `D2 06`, `D2 10` without byte count | identical | [DALY] 3.2, [SNOOP] |
 | Register addresses of the status, settings and version blocks | vendor list | identical layout; all blocks answered with the same lengths | [VL], [SNOOP] |
-| Current 0x0029, SOC 0x002A, remaining capacity 0x0030, cycles 0x0033, MOSFET flags 0x0035 / 0x0036, state 0x002F | measured values | fixed: 30000 (0 A), 0, 0, 0, 0, 0, 0 | [SNOOP] rec 73, 201, 263 |
+| Current 0x0029, SOC 0x002A, remaining capacity 0x0030, cycles 0x0033, MOSFET flags 0x0035 / 0x0036, state 0x002F | measured values | fixed: 30000 (0 A), 0, 0, 0, 0, 0, 0 | [SNOOP] rec 73, 201, 263, [ULOG] |
 | Temperatures | up to 8 NTC slots, count in 0x0032 | one board sensor (count 1); slots 7 and 8 carry the total voltage and the average cell voltage | [SNOOP], [CEPR] 4.5 |
-| MOSFET and board temperature 0x0042 / 0x0043 | plausible value, or 0 / 0xFFFF on older firmware | 0xFFFF / 0 | [SNOOP] rec 212, [CEPR] 4.5, [DALY] 6.3 |
-| Settings block: current limits 0x0093..0x0096 | real thresholds (for example raw 29900, 29900, 29840, 30160) | all 30000 (0 A); pack high limits 0, pack low limits 500.0 V | [SNOOP] rec 71, [SY] `SETTINGS_FRAME_1` |
+| MOSFET and board temperature 0x0042 / 0x0043 | plausible value, or 0 / 0xFFFF on older firmware | 0xFFFF / 0 ([SNOOP]), 0 / 0 ([ULOG]) | [SNOOP] rec 212, [ULOG], [CEPR] 4.5, [DALY] 6.3 |
+| Settings block: current limits 0x0093..0x0096 | real thresholds (for example raw 29900, 29900, 29840, 30160) | all 30000 (0 A), pack high limits 0, pack low limits 500.0 V on the unit of [SNOOP]; BMS like values on the unit of [ULOG] (raw 30000, 27500, 30000, 32500; pack limits 28.0, 29.0, 24.0, 22.0 V), so not a marker on their own | [SNOOP] rec 71, [ULOG], [SY] `SETTINGS_FRAME_1` |
 | Register 0x00CE..0x00D0 | vendor list: cloud server IP address in ASCII | 0x00CE = cell count, 0x00CF = balancer switch, 0x00D0 = 10 | [VL], [SNOOP] rec 220 |
 | Balancer switch 0x00CF | present on some BMS with active balancing ([SY] issue 28, pull request 109); 0xFFFF on an 0x81 ESS pack ([DALY] 6.4) | 0 / 1, written by the app | [SNOOP] |
-| Version strings | `T00K_321042_11` / `H2.0_103R_309F9F` (aiobmsble BMS) | `B002_111132_03` / `E303-032DG-SMB` | [AIO], [SNOOP] |
+| Version strings | `T00K_321042_11` / `H2.0_103R_309F9F` (aiobmsble BMS) | `B002_111132_03` ([SNOOP]) and `B001_321122_03` ([ULOG]) / `E303-032DG-SMB` on both | [AIO], [SNOOP], [ULOG] |
 | Request the app sends after the first data | none special | the app reads 0x003E (9), 0x00CC (5), 0x00DF (17) on its balancer page | [SNOOP] |
 
-The decisive differences for detection are the fixed current of the status block and the zero current limits of the settings block; the other fixed status fields decide only when the settings block does not answer (section 11.3).
+For detection the fixed current of the status block is decisive. A balancer is then confirmed by the other fixed status fields together with zero current limits or with the version strings (section 11.3). The current limits alone do not identify a balancer: the unit of [ULOG] has BMS like limits.
 
 ## 2. Physical links
 
@@ -121,7 +122,7 @@ The same two services, with the same characteristics except 0xFFF3 and with othe
 | Connection parameters | the module requests interval 15 ms (0x000C), latency 0, supervision timeout 4 s (L2CAP connection parameter update, rec 63, 127, 191) | [SNOOP] |
 | CCCDs written by the app | 0x0011 (FFF1), 0x0015 (FFF2), 0x0026 (ff04), 0x001F (ff02), each `01 00` (rec 47–54); ubms needs only 0x0011 | [SNOOP] |
 | Pairing | none in [SNOOP] (no security manager traffic); one 15S unit could only be read after bonding with PIN `123456`; its owner had changed the password in the app, and pairing still wanted the original `123456` | [SNOOP], [BBH42] |
-| Advertised name | not in [SNOOP] (the capture starts after connecting). The [BBH42] unit (address 40:18:04:01:3A:EF) was offered by Home Assistant through the aiobmsble Daly matcher, which accepts names `DL-*` with service 0xFFF0 or Daly manufacturer data ([AIO] `matcher_dict_list`), so its name probably starts with `DL-` (**unverified**). The name does not distinguish a balancer from a BMS | [BBH42], [AIO] |
+| Advertised name | `DL-` followed by 12 hex digits on the unit of [ULOG], the same form as the names of Daly BMS dongles. Not in [SNOOP] (the capture starts after connecting). The [BBH42] unit (address 40:18:04:01:3A:EF) was offered by Home Assistant through the aiobmsble Daly matcher, which accepts names `DL-*` with service 0xFFF0 or Daly manufacturer data ([AIO] `matcher_dict_list`), so its name probably starts with `DL-` too (**unverified**). The name does not distinguish a balancer from a BMS | [ULOG], [BBH42], [AIO] |
 
 ### 2.2 Wired serial (UART, RS485)
 
@@ -333,7 +334,7 @@ Offset = 3 + 2 × (r − 0x0080). Vector `bal-rx-settings` ([SNOOP] rec 71, iden
 | 0x008A | 23–24 | 1 s | sleep wait time; 65535 = never ([BAL1A]) | 65535 | 3600 (factory default) | `system.sleep_delay` (7.3) |
 | 0x008B–0x008E | 25–32 | 1 mV | cell high level 1 and 2, cell low level 1 and 2 | 3550, 3650, 2300, 2200 | | possibly the balancer's cell over- and undervoltage protection: the vendor PC tool shows "balance cell overvoltage 3650 mV" and "balance cell undervoltage 2500 mV" for a balancer ([SW11] 8) (**unverified**); not shown |
 | 0x008F–0x0092 | 33–40 | 0.1 V | pack high level 1 and 2, pack low level 1 and 2 | 0, 0, 5000, 5000 | | unused |
-| 0x0093–0x0096 | 41–48 | 0.1 A, 30000 offset | charge and discharge current limits | 30000 × 4 (0 A) | | unused; detection signature (11.3) |
+| 0x0093–0x0096 | 41–48 | 0.1 A, 30000 offset | charge and discharge current limits | 30000 × 4 (0 A) | | unused; all 30000 confirm a balancer, other values decide nothing (11.3) |
 | 0x0097–0x009E | 49–64 | +40 | charge high L1, L2, charge low L1, L2, discharge high L1, L2, discharge low L1, L2 | 40, 125, 40, 0, 40, 125, 40, 0 (0, 85, 0, −40, 0, 85, 0, −40 °C) | | the level 2 values equal the default temperature protection of [SW11] 2.1 (85 °C, −40 °C) (**unverified** link); not shown |
 | 0x009F–0x00A2 | 65–72 | 1 mV, 1 °C | cell and temperature difference L1, L2 | 0 × 4 | | unused |
 | 0x00A3 | 73–74 | 1 mV | balancing start voltage | 3200 | 3300 (factory default of [BAL1A]) | `balance.start_voltage` (7.1) |
@@ -342,14 +343,16 @@ Offset = 3 + 2 × (r − 0x0080). Vector `bal-rx-settings` ([SNOOP] rec 71, iden
 | 0x00A7 | 81–82 | 0.1 % | SOC setting | 0 | | unused |
 | 0x00A8 | 83–84 | +40 | MOSFET temperature alarm | 87 | 87 ("not shown in the DALY PC software") | unknown; not shown |
 
+The unit of [ULOG] (vector `bal-rx-settings-8s`) holds BMS like values in the registers that the table marks unused: rated capacity 4200 (420.0 Ah), cell limits 3550, 3600, 2900, 2750, pack limits 280, 290, 240, 220, current limits 30000, 27500, 30000, 32500 (0, −250, 0, +250 A), temperature limits 105, 110, 46, 45, 85, 90, 5, 0, difference limits 100, 300, 0, 5, both MOSFET switches 1; its own settings read sleep 600 s, start voltage 3200 mV, start difference 20 mV, one board with 8 cells, LiFePO4. Who wrote these values (factory image, app, earlier use) is not known. They stay unused for ubms, and they rule out the current limits as a balancer marker on their own (11.3, 12 item 22).
+
 ### 6.4 Version block (read 32 registers from 0x00A9) and password
 
-Split 16 / 16 / 32 bytes as in [DALY] 10.2. Vector `bal-rx-version`.
+Split 16 / 16 / 32 bytes as in [DALY] 10.2. Vectors `bal-rx-version` ([SNOOP]) and `bal-rx-version-8s` ([ULOG]).
 
 | Registers | Offset | Content | Balancer value |
 | --- | --- | --- | --- |
-| 0x00A9–0x00B0 | 3–18 | software version, ASCII, NUL padded | `B002_111132_03` |
-| 0x00B1–0x00B8 | 19–34 | hardware version | `E303-032DG-SMB` |
+| 0x00A9–0x00B0 | 3–18 | software version, ASCII, NUL padded | `B002_111132_03` ([SNOOP]), `B001_321122_03` ([ULOG]) |
+| 0x00B1–0x00B8 | 19–34 | hardware version | `E303-032DG-SMB` (both units) |
 | 0x00B9–0x00C8 | 35–66 | machine code | empty (all 0) |
 | 0x00C9–0x00CB (separate read) | 3–8 | parameter password, 6 ASCII | `123456` (vector `bal-rx-password`); not read by ubms (section 10) |
 
@@ -510,7 +513,7 @@ As implemented, the device information carries vendor `Daly BMS`, model "Active 
 
 ### 11.1 Bluetooth
 
-1. Chooser filters: the same advertising data as the other Daly definitions (`DL-` and `JHB-` names, Daly manufacturer ids, [DALY] 2.1.1), because the balancer uses the same Daly Bluetooth dongles and its own name is not documented (2.1). The balancer therefore ranks equally with `daly-modbus` and `daly` for every Daly name; registration order decides (11.5).
+1. Chooser filters: the same advertising data as the other Daly definitions (`DL-` and `JHB-` names, Daly manufacturer ids, [DALY] 2.1.1), because the balancer uses the same Daly Bluetooth dongles and its name has the same form (`DL-` and 12 hex digits on the unit of [ULOG], 2.1). The balancer therefore ranks equally with `daly-modbus` and `daly` for every Daly name; registration order decides (11.5).
 2. Profile: service 0xFFF0, notify 0xFFF1, write 0xFFF2, write without response preferred. The 0xFF00 fallback of the BMS definitions was not seen on a balancer module; leaving it out also avoids sending D2 frames to JBD BMSes, which use 0xFF00 ([DALY] 11.1).
 
 ### 11.2 Serial
@@ -519,23 +522,25 @@ As implemented, the device information carries vendor `Daly BMS`, model "Active 
 
 ### 11.3 Probe (read only)
 
-The probe writes only the two read requests below. It must not send the app's clock write, `HiLink`, AT commands, the A5 probe or the 0x81 write probe (4.1, 5.3).
+The probe writes only the read requests below. It must not send the app's clock write, `HiLink`, AT commands, the A5 probe or the 0x81 write probe (4.1, 5.3).
 
 1. Send `D2 03 00 00 00 3E D7 B9`. Wait for a reassembled frame `D2 03 7C`, 129 bytes, valid CRC: BLE 1.5 s, serial 1.2 s. Without a frame send it once more (some Daly modules drop the first request after connecting, [DALY] 11.2; the balancer of [SNOOP] answered the first one). No frame: return null.
 2. Plausibility: 1 ≤ 0x0031 ≤ 32 (balancers are sold for 3–24 cells, [BAL1A]), every counted cell ≤ 5000 mV, at least one counted cell ≥ 1000 mV, 0x0032 ≤ 8. Do not reject a counted cell near 0 mV: an open sense lead or a wrong cell count reads 0 and must stay visible so that the user can fix it (same reasoning as [JK balancer RS485 probe](jk-balancer.md#112-rs485-probe)). Failure: return null.
-3. Current: 0x0029 = 30000 (0 A). A balancer has no current sensor, so any other value is a BMS: return null (vectors `bms-rx-status62-aiobmsble`, `bms-rx-status80-blue-series`). The status signature is 0x0029 = 30000 and 0x002A = 0 and 0x0030 = 0 and 0x0033 = 0 and 0x0035 = 0 and 0x0036 = 0 and 0x002F = 0; apart from the current, these values were seen on one firmware only (1.4), so they decide only in step 4 when the settings block does not answer.
-4. Settings signature: send `D2 03 00 80 00 29 96 5F` (same timeouts, one retry), expect `D2 03 52`, 87 bytes, valid CRC. If 0x0093..0x0096 are all 30000 (no current limits): balancer, confidence 1, whatever the other status fields hold (the driver logs the fields that differ from the status signature, so a protocol log of another firmware shows them). If any of them differs: return null (an idle Daly BMS, vectors `bms-rx-status62-8s-idle`, `bms-rx-status62-24s`, `bms-rx-status62-4s-idle-uart` with `bms-rx-settings-4s`). If no reply: balancer with confidence 0.7 when the whole status signature holds, otherwise return null (the driver logs the fields that differ).
-5. Result: `{ variant: 'DALY_BALANCER_D2', confidence, info: { vendor: 'Daly BMS', protocol } }`. Keep the settings reply as the first settings read.
+3. Current: 0x0029 = 30000 (0 A). A balancer has no current sensor, so any other value is a BMS: return null (vectors `bms-rx-status62-aiobmsble`, `bms-rx-status80-blue-series`). Then the status signature: 0x002A = 0 and 0x0030 = 0 and 0x0033 = 0 and 0x0035 = 0 and 0x0036 = 0 and 0x002F = 0 (SOC, remaining capacity, cycles, both MOSFET flags, state), seen on both captured units ([SNOOP], [ULOG]). An idle Daly BMS also reads exactly 0 A but fills these fields (vectors `bms-rx-status62-8s-idle`, `bms-rx-status62-24s`, `bms-rx-status62-4s-idle-uart`).
+4. Settings, only when the status signature holds: send `D2 03 00 80 00 29 96 5F` (same timeouts, one retry), expect `D2 03 52`, 87 bytes, valid CRC. If 0x0093..0x0096 are all 30000 (no current limits, as on [SNOOP]): balancer, confidence 1. Other limits reject nothing: the unit of [ULOG] has BMS like limits (vector `bal-rx-settings-8s`, 6.3).
+5. Version, when step 4 did not confirm (other limits, no settings reply, or a failed status signature in step 3): send `D2 03 00 A9 00 20 87 91` (same timeouts, one retry), expect `D2 03 40`, 69 bytes, valid CRC. Balancer strings: a hardware version that starts with `E303-032DG`, or a software version of the form `B`, three digits, `_`, six digits, `_`, two digits (`B002_111132_03` [SNOOP], `B001_321122_03` [ULOG], both with hardware `E303-032DG-SMB`); either string is enough. The known Daly BMS strings differ (`T00K_321042_11` / `H2.0_103R_309F9F` [AIO], `401012` and `204012` [SY]). Balancer strings: balancer, confidence 1, also after a failed status signature (a firmware that fills other status fields, **unverified**). Other strings: return null (vector `bms-rx-version-aiobmsble`).
+6. No settings reply and no version reply: balancer with confidence 0.7 when the status signature holds, otherwise return null.
+7. Result: `{ variant: 'DALY_BALANCER_D2', confidence, info: { vendor: 'Daly BMS', protocol } }`. Keep the settings reply as the first settings read.
 
-As implemented: the time per attempt is the value above, shortened to the probe timeout of the session when that is smaller (at least 0.4 s), so a silent device costs two attempts (3 s BLE, 2.4 s serial with the default session timeout of 2.5 s). An exception reply (function 0x83) to the status read returns null; one to the settings read is treated like no reply (step 4).
+As implemented: the time per attempt is the value above, shortened to the probe timeout of the session when that is smaller (at least 0.4 s), so a silent device costs two attempts (3 s BLE, 2.4 s serial with the default session timeout of 2.5 s). An exception reply (function 0x83) to the status read returns null; one to the settings or version read is treated like no reply (steps 4 to 6). The driver logs the facts each decision rested on (status fields that differ from the signature, current limits, version strings, missing replies), so a protocol log of another firmware shows them.
 
-The signature rests on one settings capture and three status captures of one firmware plus the cepr reports (**unverified** for other firmware). Until 2026-12-11 the probe required the whole status signature before it read the settings block; a user reported a Daly balancer that ubms showed as a BMS with a current of 0 A, without a protocol log, so which check failed is not known. Since then the settings block decides when it answers (step 4). A balancer that still fails falls through to `daly-modbus`, which shows it as a BMS with zero current: the failure mode stays visible and harmless, and the probe events in the protocol log name the reason.
+The rule rests on two units: [SNOOP] (16S, software `B002_111132_03`) and [ULOG] (8S, `B001_321122_03`), plus the cepr reports (**unverified** for other firmware and for other models such as the 5 A module). History: until 2026-12-11 the probe required the whole status signature and then zero current limits. On 2026-12-11 a user reported a Daly balancer that ubms showed as a BMS with 0 A; a first change without a log let the settings block decide (zero limits: balancer, other limits: BMS). The protocol log of that unit ([ULOG]) then showed the status signature intact and BMS like current limits, so the limits had rejected it; since then the version strings confirm a balancer when the limits do not. A balancer that still fails falls through to `daly-modbus`, which shows it as a BMS with zero current: the failure mode stays visible and harmless, and the probe events in the protocol log name the reason.
 
 ### 11.4 Rejecting foreign devices
 
 | Device | What happens |
 | --- | --- |
-| Daly D2 BMS | answers step 1, fails step 3 (a current) or step 4 (current limits; without a settings reply the SOC, capacity, cycles, MOSFETs or state of the status signature) |
+| Daly D2 BMS | answers step 1, fails step 3 (a current) or step 5 (version strings of a BMS, or no version reply). An idle BMS that passes the status signature also pays the settings read of step 4 |
 | Daly classic-only BMS (A5) | ignores D2 requests ([DALY] 11.2): two timeouts |
 | Daly 0x81 map packs | no D2 answer documented: timeouts |
 | Other devices on 0xFFF0 or a serial adapter | no `D2 03 7C` frame with a valid CRC: timeouts; the D2 read request changes no state on any documented device |
@@ -549,7 +554,7 @@ Reasons:
 
 - `daly-modbus` accepts a balancer: its D2 probe checks only the frame and the cell plausibility ([DALY] 11.2, `daly-modbus` probe), and the balancer passes it. Registered after it, the balancer driver would never run for a Daly name in automatic detection. This is the same arrangement as `jk-balancer-ble` before `jk-ble` ([jk-balancer.md](jk-balancer.md) 11.1).
 - `daly` (classic) must come after the balancer on serial: balancers answer classic 0x90 and 0x94 on the UART ([MG], [AC97]) and the classic driver would take them and then stall on 0x93 ([BM239]).
-- Cost: a Daly D2 BMS pays one extra 62 register read (63–501 ms on BLE in [SNOOP]), and an idle one (exactly 0 A) also the settings read; a classic-only Daly device or an 0x81 pack pays up to two balancer timeouts (3 s on BLE, 2.4 s on serial) before `daly-modbus` starts.
+- Cost: a Daly D2 BMS pays one extra 62 register read (63–501 ms on BLE in [SNOOP]), and an idle one (exactly 0 A) also the version read (and the settings read if its status passes the signature); a classic-only Daly device or an 0x81 pack pays up to two balancer timeouts (3 s on BLE, 2.4 s on serial) before `daly-modbus` starts.
 
 A single protocol choice skips registration order: "Daly Modbus" in the type selector, or a recent device that was last connected with `daly-modbus` (the app reconnects recent devices with their remembered driver). The balancer definition therefore names `daly-modbus` in `probeBefore` (`packages/bms-core/src/driver.js`): the registry puts the balancer in front of a `daly-modbus` choice on both links, so a balancer that an earlier version took for a BMS is found on the next reconnect. The same costs apply to such a choice. The balancer does not name the classic `daly`: on BLE the balancer does not answer A5 ([SNOOP]), and every reconnect of a classic-only BMS would wait for two balancer timeouts. On serial, a balancer with "Daly classic (A5)" chosen by hand is still taken by the classic driver.
 
@@ -580,12 +585,15 @@ The type selector names a family after the vendor of its first registered defini
 19. **0x00CF is not a balancer marker.** Daly BMS boards with an active balancing function also expose it ([SY] issue 28 and pull request 109) and an 0x81 pack reads 0xFFFF ([DALY] 6.4).
 20. **Hardware limits.** The UART/RS485 model stops below a 2 V pack and should not be used below 10 V; the board must match the string count of the pack, and different string counts must not be mixed ([BAL1A] 1, 2, 5).
 21. **The register 0x00A8 reads 87** on two units and is not shown by the Daly PC software ([CEPR] 4.6, 4.9); its meaning on a balancer is unknown.
+22. **The settings of a balancer can look like a BMS.** The unit of [ULOG] holds BMS like protection values in the unused settings registers (6.3); a rule that decides on the current limits alone takes it for a BMS (11.3).
 
 ## 13. References
 
 All URLs were read on 2026-11-18 or 2026-11-19; commit hashes pin the version used.
 
 [SNOOP] syssi/esphome-daly-bms `docs/pdus/btsnoop_daly_balancer.log` at commit 35afc8f, https://github.com/syssi/esphome-daly-bms/blob/35afc8f/docs/pdus/btsnoop_daly_balancer.log. Android HCI snoop log (btsnoop version 1, datalink 1002, 273 records, ACL only) of the official "Smart BMS" app and a Daly active balancer with an HLK-B40 module, supplied in [SY25]. Decoded for this document: ATT discovery (rec 3–44, 85–126, 131–172), 56 Daly requests (all CRC or checksum valid), 44 reply frames (41 valid, rec 82, 249, 273 damaged), 4 text notifications, reply times 63–501 ms. SHA-256 of the file: 27246841ad81802f8b3709ef16d9bc502fc15db2bbb20583220ae6637c8132c2.
+
+[ULOG] ubms protocol log (format `ubms-protocol-log`, version 1) exported on 2026-12-11 from ubms 0.1.7 (commit a44ff09) by a user with a Daly 8S active balancer on BLE, sent to the maintainers; not published. 172 entries: the `daly-balancer` probe (status and settings read, rejected on the current limits), then the `daly-modbus` driver (status, block 0x003E, version, production date, settings, switch 0x00CF, status polls). The vectors `bal-rx-status62-8s`, `bal-rx-settings-8s`, `bal-rx-version-8s` and `bal-rx-block003e-8s` are frames of this log, copied byte for byte.
 
 [SY] syssi/esphome-daly-bms, https://github.com/syssi/esphome-daly-bms (commit 35afc8f)
 - components/daly_bms_ble/daly_bms_ble.cpp (`DALY_COMMAND_REQ_BALANCER_SWITCH`, `update`, `decode_status_data_` offsets 127–131 for balance bits and current, `decode_balancer_switch_data_`); switch/__init__.py (`SWITCHES` balancer 0x00CF); number/__init__.py (`NUMBERS`, registers 0x0080–0x00A8)

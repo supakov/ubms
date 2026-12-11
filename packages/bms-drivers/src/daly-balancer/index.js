@@ -6,10 +6,13 @@ import { dalyBalancerDefinition } from './driver.js';
  * but the code lives in its own folder and shares nothing with `../daly/`.
  *
  * Detection (spec 11.3) is read only: the 62 register status read `D2 03 00 00 00 3E`, accepted
- * only with the neutral current 30000 (no current sensor), then the settings read
- * `D2 03 00 80 00 29`: all four current limits at 30000 give confidence 1, any other limit returns
- * null (a Daly BMS). Without a settings reply the whole status signature (current 30000, SOC,
- * capacity, cycles, charge state and both MOSFET flags 0) gives confidence 0.7.
+ * only with the neutral current 30000 (no current sensor). With the whole status signature
+ * (current 30000, SOC, capacity, cycles, charge state and both MOSFET flags 0) the settings read
+ * `D2 03 00 80 00 29` follows: all four current limits at 30000 give confidence 1. Otherwise the
+ * version read `D2 03 00 A9 00 20` decides: balancer strings (`E303-032DG...` or `B00n_...`) give
+ * confidence 1, other strings return null (a Daly BMS). The current limits alone never reject: the
+ * unit of [ULOG] has BMS like limits. Without a settings and a version reply the status signature
+ * gives confidence 0.7; without it and without a version reply the device is left to the BMS.
  *
  * Registration (spec 11.5): register these definitions first inside the Daly family, before
  * `daly-modbus` and `daly`. In packages/bms-drivers/src/index.js:
@@ -20,7 +23,7 @@ import { dalyBalancerDefinition } from './driver.js';
  * - `daly` (classic A5) must come after the balancer on serial: balancers answer A5 0x90 and 0x94
  *   on the UART, so `daly` would take them and then stall on 0x93.
  * - Cost: a Daly D2 BMS pays one extra 62 register read (63 to 501 ms on BLE), an idle one (0 A)
- *   also the settings read; a classic-only Daly device or an 0x81 pack pays up to two balancer
+ *   also the version read; a classic-only Daly device or an 0x81 pack pays up to two balancer
  *   timeouts (about 3 s on BLE, 2.4 s on serial) before `daly-modbus` starts. Alternative if that
  *   delay matters: the balancer after `daly-modbus` but before `daly`, plus a `daly-modbus` probe
  *   that returns null for a balancer (./protocol.js) in automatic detection.

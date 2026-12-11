@@ -65,6 +65,7 @@ see jblance powermon `daly_can` notes) and "Daly" boards built on a Sinowealth c
 | "blue series", 16S (80 status registers) | BLE | MODBUS D2 | syssi issue #55 capture |
 | 24S pack | BLE | MODBUS D2 | syssi issue #60 capture |
 | Daly active balancer, software `B002_111132_03`, hardware `E303-032DG-SMB`, BLE module HLK-B40 | BLE | MODBUS D2 | syssi `docs/pdus/btsnoop_daly_balancer.log` |
+| Daly active balancer, 8S, software `B001_321122_03`, hardware `E303-032DG-SMB` | BLE | MODBUS D2 | ubms protocol log of a user, 2026-12-11 ([daly-balancer.md](daly-balancer.md) [ULOG]) |
 | 100A 15S K, 100A 8–24S "100 Balance", 100A 8S K, 300A 8S K, 500A 24S | RS485, UART | MODBUS 0x81 | patagonaa README |
 | ESS-DL-BMS, software `41_260321_0323`, product `ESS41_0323` | BLE | MODBUS 0x81 | syssi `docs/pdus/ess-dl-bms-41_260321_0323.txt` |
 | `DL_HKMS_3.2.E`, `12_260120_K00T` / `H2.1_103E_30XF` | BLE | MODBUS 0x81 | aiobmsble `tests/bms/test_daly_bms.py` |
@@ -1358,7 +1359,7 @@ date and capacity (`unique_identifier()`).
 
 | Registers | Bytes in the `0x00A9` read | Format | Meaning | Examples |
 |---|---|---|---|---|
-| `0x00A9`–`0x00B0` | 0–15 | ASCII, NUL padded | software version | `T00K_321042_11` (aiobmsble), `401012` and `204012` (syssi), `B002_111132_03` (balancer) |
+| `0x00A9`–`0x00B0` | 0–15 | ASCII, NUL padded | software version | `T00K_321042_11` (aiobmsble), `401012` and `204012` (syssi), `B002_111132_03` and `B001_321122_03` (balancers) |
 | `0x00B1`–`0x00B8` | 16–31 | ASCII | hardware version | `H2.0_103R_309F9F` (aiobmsble), `E303-032DG-SMB` (balancer), empty in the syssi frames |
 | `0x00B9`–`0x00C8` | 32–63 | ASCII | machine code | `20240229` (aiobmsble), `BMS` and `SH39F003` (syssi frames) |
 | `0x00C9`–`0x00CB` | separate read | 6 ASCII | parameter password | `123456` |

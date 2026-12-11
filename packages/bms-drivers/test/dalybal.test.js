@@ -151,7 +151,7 @@ function silentDevice(device) {
 
 test('vectors: every received frame decodes to its expected values', () => {
   const rx = vectors.filter((v) => v.direction === 'rx' && v.variant !== 'BLE_MODULE_TEXT' && !('frames' in v.expected));
-  assert.equal(rx.length, 28);
+  assert.equal(rx.length, 32);
   for (const v of rx) {
     const frame = fromHex(v.hex);
     const start = RX_START.find(([re]) => re.test(v.id))?.[1];
@@ -348,13 +348,20 @@ test('settings: schema census, limits, descriptions and checks', () => {
 // ---------------------------------------------------------------------------------------------
 
 test('status: the balancer signature holds for every balancer frame and no Daly BMS frame', () => {
-  for (const id of ['bal-rx-status62-a', 'bal-rx-status62-b', 'bal-rx-status62-c']) {
+  for (const id of ['bal-rx-status62-a', 'bal-rx-status62-b', 'bal-rx-status62-c', 'bal-rx-status62-8s']) {
     const st = P.parseStatus(frameOf(id));
     assert.equal(P.statusSignature(st), true, id);
     assert.equal(P.statusProblem(st, { strict: true }), null, id);
   }
   assert.equal(P.settingsSignature(P.parseSettings(frameOf('bal-rx-settings'))), true);
   assert.equal(P.settingsSignature(P.parseSettings(frameOf('bms-rx-settings-4s'))), false);
+  // The unit of [ULOG] has BMS like current limits: the limits alone are no balancer marker.
+  assert.equal(P.settingsSignature(P.parseSettings(frameOf('bal-rx-settings-8s'))), false);
+  for (const id of ['bal-rx-version', 'bal-rx-version-8s']) assert.equal(P.versionSignature(P.parseVersion(frameOf(id))), true, id);
+  assert.equal(P.versionSignature(P.parseVersion(frameOf('bms-rx-version-aiobmsble'))), false);
+  assert.equal(P.versionSignature({ softwareVersion: '', hardwareVersion: '' }), false);
+  assert.equal(P.versionSignature({ softwareVersion: 'B001_321122_03', hardwareVersion: '' }), true, 'either string counts');
+  assert.equal(P.versionSignature({ softwareVersion: '', hardwareVersion: 'E303-032DG-SMB' }), true);
   // Daly BMS status frames of both vector files: balancerSignature false (the balancer frames of
   // daly.json, captured from the same unit as [SNOOP], are the only exception).
   const daly = vectorFile('daly').filter((v) => v.direction === 'rx' && /^d2-rx-status(62|80)/.test(v.id));
@@ -366,6 +373,9 @@ test('status: the balancer signature holds for every balancer frame and no Daly 
   }
   const dalySettings = vectorFile('daly').filter((v) => /^d2-rx-settings/.test(v.id));
   for (const v of dalySettings) assert.equal(P.settingsSignature(P.parseSettings(fromHex(v.hex))), v.id.endsWith('-balancer'), v.id);
+  const dalyVersions = vectorFile('daly').filter((v) => v.direction === 'rx' && /^d2-rx-version/.test(v.id));
+  assert.ok(dalyVersions.length >= 3);
+  for (const v of dalyVersions) assert.equal(P.versionSignature(P.parseVersion(fromHex(v.hex))), v.id.endsWith('-balancer'), v.id);
 });
 
 test('status: plausibility keeps a 0 mV cell visible and rejects nonsense', () => {
@@ -524,17 +534,46 @@ test('probe: captured balancer frames give confidence 1 with exactly the two rea
   driver.dispose();
 });
 
-test('probe: without a settings reply the status signature alone gives confidence 0.7', async () => {
+test('probe: the unit of [ULOG] with BMS like current limits is confirmed by its version strings', async () => {
+  const ulog = { '0:62': 'bal-rx-status62-8s', '128:41': 'bal-rx-settings-8s', '169:32': 'bal-rx-version-8s' };
+  {
+    const { device, driver, log } = await driverPair();
+    const dev = replayDevice(device, capturedReplies(ulog));
+    const result = await driver.probe({ timeout: 2500 });
+    const events = eventTexts(log);
+    assert.equal(result?.variant, 'DALY_BALANCER_D2');
+    assert.equal(result?.confidence, 1);
+    assert.deepEqual(
+      dev.received.map((f) => hex(f).toUpperCase()),
+      [byId('bal-tx-read-status62').hex, byId('bal-tx-read-settings').hex, byId('bal-tx-read-version').hex],
+    );
+    assert.ok(events.some((e) => e.includes('current limits 30000, 27500, 30000, 32500; version B001_321122_03 / E303-032DG-SMB')), events.join(' | '));
+    assert.equal(driver.settings?.ratedCapacity, 420, 'the settings reply is kept');
+    driver.dispose();
+  }
+  // Without a settings reply the version strings decide alone.
+  {
+    const { device, driver } = await driverPair();
+    const dev = replayDevice(device, capturedReplies({ ...ulog, '128:41': '' }));
+    assert.equal((await driver.probe({ timeout: 400 }))?.confidence, 1);
+    assert.equal(dev.received.length, 4, 'status, settings twice, version');
+    driver.dispose();
+  }
+});
+
+test('probe: without a settings and a version reply the status signature alone gives confidence 0.7', async () => {
   const { device, driver } = await driverPair();
-  const dev = replayDevice(device, capturedReplies({ '128:41': '' }));
+  const dev = replayDevice(device, capturedReplies({ '128:41': '', '169:32': '' }));
   const result = await driver.probe({ timeout: 400 });
   assert.equal(result?.confidence, 0.7);
-  assert.equal(dev.received.length, 3, 'status once, settings twice (one retry)');
+  assert.equal(dev.received.length, 5, 'status once, settings and version twice each (one retry)');
   driver.dispose();
 });
 
 test('probe: Daly BMS replies, foreign frames and silence are rejected', async () => {
-  // A BMS with a current fails after one read; an idle BMS (0 A) on its current limits.
+  // A BMS with a current fails after one read. An idle BMS (0 A) fills the other status fields:
+  // the version read follows (no settings read), and BMS strings or no reply leave it alone.
+  const bmsVersion = { '128:41': 'bms-rx-settings-4s', '169:32': 'bms-rx-version-aiobmsble' };
   for (const [id, reads] of /** @type {const} */ ([
     ['bms-rx-status62-aiobmsble', 1],
     ['bms-rx-status62-8s-idle', 2],
@@ -542,26 +581,32 @@ test('probe: Daly BMS replies, foreign frames and silence are rejected', async (
     ['bms-rx-status62-4s-idle-uart', 2],
   ])) {
     const { device, driver } = await driverPair();
-    const dev = replayDevice(device, capturedReplies({ '0:62': id, '128:41': 'bms-rx-settings-4s' }));
+    const dev = replayDevice(device, capturedReplies({ ...bmsVersion, '0:62': id }));
     assert.equal(await driver.probe({ timeout: 400 }), null, id);
     assert.equal(dev.received.length, reads, `${id}: ${reads} reads`);
     driver.dispose();
   }
-  // An idle BMS without a settings reply fails on the rest of the status signature.
   {
     const { device, driver, log } = await driverPair();
-    const dev = replayDevice(device, capturedReplies({ '0:62': 'bms-rx-status62-8s-idle', '128:41': '' }));
+    const dev = replayDevice(device, capturedReplies({ '0:62': 'bms-rx-status62-8s-idle', '169:32': '' }));
     assert.equal(await driver.probe({ timeout: 400 }), null);
-    assert.equal(dev.received.length, 3, 'status once, settings twice');
-    assert.ok(eventTexts(log).some((e) => e.includes('0x002A = 1000') && e.includes('0x0035 = 1')), 'the log names the fields');
+    assert.equal(dev.received.length, 3, 'status once, version twice');
+    const events = eventTexts(log);
+    assert.ok(events.some((e) => e.includes('0x002A = 1000') && e.includes('0x0035 = 1') && e.includes('no version reply')), events.join(' | '));
     driver.dispose();
   }
-  // An idle BMS that happens to pass the status signature fails on its current limits.
-  {
-    const { device, driver } = await driverPair();
-    const dev = replayDevice(device, capturedReplies({ '128:41': 'bms-rx-settings-4s' }));
-    assert.equal(await driver.probe({ timeout: 400 }), null);
-    assert.equal(dev.received.length, 2);
+  // An idle BMS that happens to pass the status signature fails on its current limits and its
+  // version strings (or the lack of a version reply).
+  for (const [replace, reads] of /** @type {const} */ ([
+    [bmsVersion, 3],
+    [{ ...bmsVersion, '169:32': '' }, 4],
+    [{ ...bmsVersion, '128:41': '' }, 4],
+  ])) {
+    const { device, driver, log } = await driverPair();
+    const dev = replayDevice(device, capturedReplies(replace));
+    assert.equal(await driver.probe({ timeout: 400 }), null, JSON.stringify(replace));
+    assert.equal(dev.received.length, reads, JSON.stringify(replace));
+    assert.ok(eventTexts(log).some((e) => e.startsWith('Daly D2 device without balancer traits')));
     driver.dispose();
   }
   // The Daly D2 BMS simulator (also in its active balancer flavour, which is a BMS with a switch).
@@ -599,8 +644,9 @@ test('probe: Daly BMS replies, foreign frames and silence are rejected', async (
   }
 });
 
-test('probe: the current limits decide when the status of another firmware differs', async () => {
-  // Status fields other than the current were 0 on one captured firmware only (spec 11.3).
+test('probe: a status outside the signature needs the balancer version strings', async () => {
+  // Fields other than the current matched on both captured units ([SNOOP], [ULOG]); another
+  // firmware may differ, and then only the version strings identify the balancer (spec 11.3).
   const regs = P.registersOf(frameOf('bal-rx-status62-a'));
   regs[P.REG.SOC] = 1000;
   regs[P.REG.CHARGE_MOS] = 1;
@@ -613,24 +659,26 @@ test('probe: the current limits decide when the status of another firmware diffe
     const events = eventTexts(log);
     assert.equal(result?.variant, 'DALY_BALANCER_D2');
     assert.equal(result?.confidence, 1);
-    assert.equal(dev.received.length, 2);
-    assert.ok(events.some((e) => e.includes('0x002A = 1000, 0x0035 = 1, 0x002F = 1')), events.join(' | '));
+    assert.deepEqual(dev.received.map((f) => hex(f).toUpperCase()), [byId('bal-tx-read-status62').hex, byId('bal-tx-read-version').hex], 'no settings read');
+    assert.ok(events.some((e) => e.includes('status 0x002A = 1000, 0x0035 = 1, 0x002F = 1; version B002_111132_03')), events.join(' | '));
     driver.dispose();
   }
-  // Without a settings reply such a status is left to the Daly BMS driver.
+  // Without a version reply such a status is left to the Daly BMS driver, even with the zero
+  // current limits of a balancer.
   {
     const { device, driver } = await driverPair();
-    replayDevice(device, { ...capturedReplies({ '128:41': '' }), '0:62': status });
+    replayDevice(device, { ...capturedReplies({ '169:32': '' }), '0:62': status });
     assert.equal(await driver.probe({ timeout: 400 }), null);
     driver.dispose();
   }
-  // A current is a BMS even with the current limits of a balancer.
+  // A current is a BMS whatever the rest says.
   regs[P.REG.CURRENT] = 30010;
   {
-    const { device, driver } = await driverPair();
+    const { device, driver, log } = await driverPair();
     const dev = replayDevice(device, { ...capturedReplies(), '0:62': P.encodeReadResponse(regs) });
     assert.equal(await driver.probe({ timeout: 400 }), null);
     assert.equal(dev.received.length, 1);
+    assert.ok(eventTexts(log).some((e) => e.includes('0x0029 = 30010')));
     driver.dispose();
   }
 });
@@ -905,8 +953,8 @@ test('session: Bluetooth auto detection in the combined registry picks the balan
       assert.deepEqual(handle.profiles.slice(0, 2), ['daly-balancer-fff0', 'daly-modbus-fff0']);
       assert.deepEqual(
         handle.sims[0].received.map((/** @type {Uint8Array} */ f) => hex(f).toUpperCase()),
-        [byId('bal-tx-read-status62').hex, byId('bal-tx-read-settings').hex],
-        'the idle BMS (0 A) paid the status read and the settings read',
+        [byId('bal-tx-read-status62').hex, byId('bal-tx-read-version').hex],
+        'the idle BMS (0 A) paid the status read and the version read',
       );
     } finally {
       await session.disconnect();
@@ -944,6 +992,25 @@ test('session: Daly Modbus chosen or remembered for a recent device still finds 
     try {
       assert.equal(session.definition?.id, 'daly-modbus');
       assert.deepEqual(handle.profiles, ['daly-balancer-fff0', 'daly-modbus-fff0']);
+    } finally {
+      await session.disconnect();
+      handle.sims.forEach((s) => s.stop());
+    }
+  }
+});
+
+test('session: a balancer with BMS like current limits ([ULOG]) is found on auto and on a Daly Modbus choice', async () => {
+  const L = P.REG.CURRENT_LIMITS;
+  const registers = { [L]: 30000, [L + 1]: 27500, [L + 2]: 30000, [L + 3]: 32500 };
+  for (const selection of ['auto', 'family:daly', 'daly-modbus']) {
+    const log = new ProtocolLog();
+    const session = new BmsSession({ registry: new DriverRegistry(combined), log, pollIntervalMs: 200 });
+    const handle = fakeBleHandle(log, { ...BLE, attach: (device) => createDalyBalancerSimulator(device, { stepMs: 0, answerDelayMs: 5, registers }) });
+    await session.connect({ kind: 'ble', handle, selection });
+    try {
+      assert.equal(session.definition?.id, 'daly-balancer', selection);
+      assert.deepEqual(handle.profiles, ['daly-balancer-fff0'], selection);
+      assert.ok(eventTexts(log).some((e) => e.includes('confirmed by the version strings')), selection);
     } finally {
       await session.disconnect();
       handle.sims.forEach((s) => s.stop());

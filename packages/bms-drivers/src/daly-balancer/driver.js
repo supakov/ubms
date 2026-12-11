@@ -24,6 +24,7 @@ import {
   settingsSignature,
   statusProblem,
   statusSignatureMisses,
+  versionSignature,
 } from './protocol.js';
 import { buildDalyBalancerSchema, decodeBalancerSettings, rawSettingValue } from './settings.js';
 import { createDalyBalancerSimulator } from './simulator.js';
@@ -332,11 +333,11 @@ export class DalyBalancerDriver extends ChannelDriver {
   }
 
   /**
-   * Read only probe (spec 11.3): the 62 register status read, then the settings read. Nothing else
-   * is sent: no clock write, no `HiLink`, no AT command, no A5 frame, no 0x81 probe (spec 5.3).
-   * A status with a current is a BMS. Otherwise the current limits of the settings block decide;
-   * the rest of the status signature (SOC, capacity, cycles, MOSFETs, state) was 0 on one captured
-   * firmware only and decides only when the settings block does not answer.
+   * Read only probe (spec 11.3): the 62 register status read, then the settings read and the
+   * version read as needed. Nothing else is sent: no clock write, no `HiLink`, no AT command, no A5
+   * frame, no 0x81 probe (spec 5.3). A status with a current is a BMS. A balancer is confirmed by
+   * zero current limits or by its version strings; the current limits alone do not decide, the unit
+   * of [ULOG] has BMS like limits.
    * @param {{ timeout?: number }} [opts]
    */
   async probe({ timeout = 2500 } = {}) {
@@ -360,29 +361,39 @@ export class DalyBalancerDriver extends ChannelDriver {
         this.log?.event(`Daly D2 device reports a current (${h4(REG.CURRENT)} = ${st.currentRaw}): a BMS, left to the Daly BMS driver`);
         return null;
       }
+      // An idle BMS also reads 0 A; it fills the other status fields, so it skips the settings read.
       const misses = statusSignatureMisses(st);
-      let confidence = 0.7;
+      /** @type {Record<string, any> | null} */
+      let settings = null;
+      /** @type {Record<string, any> | null} */
+      let version = null;
       try {
-        const s = parseSettings(await this.#read(BLOCK.SETTINGS, { timeout: perTry, retries: 1 }));
-        if (!settingsSignature(s)) {
-          this.log?.event(`Daly D2 device with current limits ${s.currentLimitsRaw.join(', ')}: a BMS, left to the Daly BMS driver`);
-          return null;
-        }
-        // Logged so that a protocol log shows how the status of another firmware differs.
-        if (misses.length) this.log?.event(`Daly balancer probe: no current limits; status fields differ from the captured balancer (${misses.join(', ')})`);
-        this.settings = s;
-        confidence = 1;
+        if (!misses.length) settings = await this.#probeRead(BLOCK.SETTINGS, perTry, parseSettings);
+        if (!settings || !settingsSignature(settings)) version = await this.#probeRead(BLOCK.VERSION, perTry, parseVersion);
       } catch (err) {
-        if (!isTimeout(err) && !isRejected(err)) {
-          this.logWarn(`Daly balancer probe: ${errorText(err)}`);
-          return null;
-        }
-        if (misses.length) {
-          this.log?.event(`Daly D2 device without a settings reply reports ${misses.join(', ')}: a BMS, left to the Daly BMS driver`);
-          return null;
-        }
-        this.log?.event('Daly balancer probe: no settings reply, detected by the status signature only');
+        this.logWarn(`Daly balancer probe: ${errorText(err)}`);
+        return null;
       }
+      // Logged so that a protocol log of another firmware shows what the decision rested on.
+      const facts = [];
+      if (misses.length) facts.push(`status ${misses.join(', ')}`);
+      if (settings) facts.push(`current limits ${settings.currentLimitsRaw.join(', ')}`);
+      else if (!misses.length) facts.push('no settings reply');
+      if (version) facts.push(`version ${version.softwareVersion || '(empty)'} / ${version.hardwareVersion || '(empty)'}`);
+      else facts.push('no version reply');
+      let confidence = 1;
+      if (settings && settingsSignature(settings)) {
+        // Zero current limits, as on the unit of [SNOOP].
+      } else if (version && versionSignature(version)) {
+        this.log?.event(`Daly balancer probe: confirmed by the version strings (${facts.join('; ')})`);
+      } else if (!misses.length && !settings && !version) {
+        confidence = 0.7;
+        this.log?.event('Daly balancer probe: no settings or version reply, detected by the status signature only');
+      } else {
+        this.log?.event(`Daly D2 device without balancer traits (${facts.join('; ')}): a BMS, left to the Daly BMS driver`);
+        return null;
+      }
+      if (settings) this.settings = settings;
       this.status = st;
       this.setVariant(VARIANT);
       const info = balancerInfo({ status: st });
@@ -390,6 +401,24 @@ export class DalyBalancerDriver extends ChannelDriver {
       this.log?.event(`Daly active balancer: ${st.cellCount} cells (confidence ${confidence})`);
       return { variant: VARIANT, confidence, info };
     });
+  }
+
+  /**
+   * One probe read with one retry. Returns null when the device does not answer or rejects the
+   * request (exception reply); other errors are thrown.
+   * @template T
+   * @param {{ start: number, count: number }} block
+   * @param {number} perTry
+   * @param {(frame: Uint8Array) => T} parse
+   * @returns {Promise<T | null>}
+   */
+  async #probeRead(block, perTry, parse) {
+    try {
+      return parse(await this.#read(block, { timeout: perTry, retries: 1 }));
+    } catch (err) {
+      if (isTimeout(err) || isRejected(err)) return null;
+      throw err;
+    }
   }
 
   /**
@@ -547,9 +576,9 @@ export const dalyBalancerDefinition = {
   links: {
     ble: {
       profiles: [BLE_PROFILE],
-      // The advertised name of a balancer is undocumented; it uses the same Daly dongles, so the
-      // advertising data of the Daly BMS definitions applies (spec 2.1, 11.1). Probably `DL-` plus
-      // the MAC (unverified). Equal name rank with daly-modbus and daly: registration order decides.
+      // A balancer uses the same Daly dongles and the same name form (`DL-` and 12 hex digits on the
+      // unit of [ULOG]), so the advertising data of the Daly BMS definitions applies (spec 2.1,
+      // 11.1). Equal name rank with daly-modbus and daly: registration order decides.
       namePrefixes: ['DL-', 'JHB-'],
       namePatterns: [/^DL-/, /^JHB-/],
       manufacturerIds: [0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402],

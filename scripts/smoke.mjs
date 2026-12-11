@@ -236,7 +236,13 @@ async function waitForPort() {
   const file = path.join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 600; i++) {
     if (existsSync(file)) {
-      const [p] = readFileSync(file, 'utf8').split('\n');
+      // The file can vanish between the check and the read (a run failed so on 2026-12-11).
+      let p = '';
+      try {
+        [p] = readFileSync(file, 'utf8').split('\n');
+      } catch {
+        // Read it again on the next round.
+      }
       if (p && Number(p) > 0) return Number(p);
     }
     await new Promise((r) => setTimeout(r, 100));

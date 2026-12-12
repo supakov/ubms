@@ -4,7 +4,8 @@
 //! adds what a browser cannot do: native device access (Bluetooth Low Energy through bluest,
 //! serial ports through serialport) and files (the chart history next to a portable app or in the
 //! user profile, saving exports, reading plugin files from the `plugins` folder and key files from
-//! the `keys` folder next to the app), exposed as Tauri commands and events. The command and event
+//! the `keys` folder next to the app), exposed as Tauri commands and events, plus opening web links
+//! in the default browser (the opener plugin). The command and event
 //! contract is documented in `docs/tauri.md` and consumed by `packages/transport/src/tauri.js`,
 //! `packages/ui/src/timeseries.js`, `apps/web/src/plugins.js` and `apps/web/src/keys.js`. The Rust
 //! side stays protocol agnostic: it moves bytes, lines and files, all BMS protocol logic lives in
@@ -27,6 +28,10 @@ use tauri::{AppHandle, Manager, RunEvent};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        // External links (More, About) go to the default browser. The plugin's own click handler
+        // misses links inside shadow roots, where the web app renders them, so it is off and
+        // apps/web/src/links.js calls the plugin's open_url command instead.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .manage(ble::BleState::default())
         .manage(serial::SerialState::default())
         .manage(history::HistoryState::default())

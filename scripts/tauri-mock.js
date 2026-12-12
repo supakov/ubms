@@ -30,6 +30,8 @@
  * - keys_list (keys.rs) returns { dirs, files, errors } for the folder C:/ubms-mock/keys: the files
  *   of window.__tauriMockKeys = { files: [{ file, hex }] }, only names ending in .bin or .json in
  *   any case, sorted by name case-insensitively. Without that global the folder is missing.
+ * - plugin:opener|open_url (the opener plugin, lib.rs) records the URL in window.__tauriMock.openedUrls
+ *   and refuses schemes other than http, https, mailto and tel, like the scope of the capability file.
  * - window.getCurrentWindow().onCloseRequested(handler) registers a close handler; like Tauri, the
  *   window is destroyed after the handler unless it called preventDefault().
  * - Arguments of the wrong type fail like Tauri's argument check ("invalid args `x` for command").
@@ -358,6 +360,9 @@
     },
   };
 
+  /** @type {string[]} */
+  const openedUrls = [];
+
   window.__TAURI__ = {
     window: {
       getCurrentWindow: () => currentWindow,
@@ -371,6 +376,13 @@
             return pluginsList();
           case 'keys_list':
             return keysList();
+          case 'plugin:opener|open_url': {
+            // The opener plugin with the scope of the capability file: http, https, mailto, tel.
+            if (typeof args.url !== 'string') throw 'invalid args `url` for command `open_url`';
+            if (!/^(https?:\/\/|mailto:|tel:)/i.test(args.url)) throw `Not allowed to open url ${args.url}`;
+            openedUrls.push(args.url);
+            return null;
+          }
           case 'ble_adapter_state':
             return { state: 'on', reason: null, detail: null };
           case 'ble_scan_start': {
@@ -460,6 +472,8 @@
   };
 
   window.__tauriMock = {
+    /** URLs handed to the default browser (plugin:opener|open_url), oldest first. */
+    openedUrls,
     /** The device dropped the link: the bridge forgets the connection, then reports it. */
     dropBle(id) {
       if (!ble.has(id)) return false;

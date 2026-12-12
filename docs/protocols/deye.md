@@ -607,11 +607,11 @@ A probe may only send AA 55 commands 0x01, 0x03, 0x04 and 0x02, the three handsh
 
 ### 11.4 Registration order
 
-Current order: JK, NEEY, ANT, JBD, Daly balancer, Daly, JBD UP, Seplos (`seplos-v3`, `seplos-v2-ble`, `seplos-v2`), Atorch.
+Order when the family was added: JK, NEEY, ANT, JBD, Daly balancer, Daly, JBD UP, Seplos (`seplos-v3`, `seplos-v2-ble`, `seplos-v2`), Atorch. Since 0.1.9 the drivers that have worked with real devices (JK, ANT, JBD, Daly, Atorch) come first and the others keep their relative order after them (`packages/bms-drivers/src/index.js` is the reference); the Deye definitions are not verified yet.
 
-- `deye-ble`: its service 0xFFF1 is unique among the families, so the position only matters for ties; put it after the Seplos definitions and before Atorch (Atorch stays last so that its listen window does not delay the write probes).
+- `deye-ble`: its service 0xFFF1 is unique among the families, so the position only matters for ties; it goes after the Seplos definitions. Up to 0.1.8 it sat before Atorch, which was last so that its listen window did not delay the write probes; Atorch uses FFE0 only, so moving it in front changes nothing for a Deye battery.
 - `deye-rs485`: before the Seplos definitions on serial, right after `jbd-up-rs485`. Its probe is one 9 byte request at 9600 answered within about 80 ms and ignored by both Seplos generations and by Pylontech packs; after Seplos, a Deye pack would first cost the three Seplos trials (19200 Modbus, 19200 ASCII, 9600 ASCII, where it may answer the `~` request with an empty frame that Seplos then rejects).
-- Resulting array: `[...jk, ...neey, ...ant, jbd, ...dalyBalancer, ...daly, jbdUpRs485, deyeRs485, ...seplos, deyeBle, ...atorch]`, with `deyeCan` registered but excluded from automatic detection.
+- Resulting array since 0.1.9: `[...jk, ...ant, jbd, ...dalyBalancer, ...daly, ...atorch, ...neey, ...ks, jbdUpRs485, deyeRs485, ...seplos, ...bluetti, ...marstek, ...fossibot, ...ecoflow, deyeBle, deyeCan]`, with `deyeCan` registered but excluded from automatic detection.
 - `deye-can` must not take part in automatic serial detection. Its probe writes SLCAN commands, which an RS485 BMS would receive as noise, and the binary probes of the other families, sent into an SLCAN adapter, could contain bytes that the adapter executes (`O` CR opens the channel, a following `t...` line transmits a CAN frame onto the battery bus). Offer it only when the user selects "Deye (CAN, USB-CAN adapter)" explicitly: the definition carries `links.serial.autoDetect: false`, which keeps it out of automatic and family wide serial detection in bms-core. Serial profile: 115200 8N1 (ignored by USB CDC adapters such as the CANable; 115200 is the usual default of serial SLCAN adapters, general practice, **unverified** for clones).
 
 ## 12. Pitfalls and quirks

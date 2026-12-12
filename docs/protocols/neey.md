@@ -679,6 +679,8 @@ Recommendation, implemented: register `neey-ble` after `jk-ble` and before `ant`
 - Daly drivers use other GATT services and do not compete on FFE0. Atorch stays last as its index.js explains (passive listener, default demo stays `jk-ble`).
 - All foreign probes a NEEY unit can receive are read requests or unparseable for it (11.3), and the NEEY probe is a read request, so the order has no safety impact, only a delay impact.
 
+Changed in 0.1.9: drivers that have worked with real devices (`verified: true`: JK, ANT, JBD, Daly, Atorch) are registered before all others, and `neey-ble` is not verified yet. The FFE0 order is now `jk-balancer-ble`, `jk-ble`, `ant`, `ant-legacy`, `atorch`, `neey-ble`. A NEEY unit with a default name still ranks first by name; a renamed one now waits for the JK and ANT probes and the Atorch listen window (3 s) before its own probe. The safety argument above is unchanged: the ANT probes it receives fail the NEEY checks (11.3), and Atorch only listens.
+
 ## 12. Pitfalls and quirks
 
 1. Two checksum algorithms in requests: the old app sends xor8, current apps sum8. EK firmware ignores xor8 requests; send sum8 first. GW SW-1.1.0 was only ever seen with xor8 requests, so fall back to the xor8 form when sum8 gets no answer (3.3, 3.4, 11.2).

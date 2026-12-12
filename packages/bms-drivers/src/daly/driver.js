@@ -1284,6 +1284,7 @@ export const dalyDefinition = {
   vendor: DALY_VENDOR,
   protocol: msg('Daly classic (A5)'),
   deviceType: 'bms',
+  verified: true,
   description: msg('Daly Smart BMS with the classic 13 byte protocol (frames starting with A5): older J/T/A/U/W/ND series, their Bluetooth dongles and the UART port of some newer boards.'),
   links: {
     ble: { profiles: bleProfiles('daly'), ...bleAdvertising },
@@ -1300,6 +1301,7 @@ export const dalyModbusDefinition = {
   vendor: DALY_VENDOR,
   protocol: msg('Daly Modbus'),
   deviceType: 'bms',
+  verified: true,
   description: msg('Daly H/K/M/S series, ESS packs and active balancers with the Modbus style protocol (address D2, or 0x81 for board 1 with replies from 0x51).'),
   links: {
     ble: { profiles: bleProfiles('daly-modbus'), ...bleAdvertising },

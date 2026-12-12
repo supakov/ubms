@@ -15,19 +15,14 @@ import { neeyBleDefinition } from './driver.js';
  * name (spec 11.4). The settings request that follows decides the variant by its length
  * (100 bytes NEEY_V1, 150 bytes NEEY_V2, spec 11.5) and starts the cell info stream.
  *
- * Registration (spec 11.6): this family is registered right after the JK drivers and before ANT
- * (the full array and order are in packages/bms-drivers/src/index.js). Candidates are ranked by
- * name first, so a unit with
- * a default name (GW-..., EK-...) is probed as NEEY first anyway; the order only matters for
- * renamed or unnamed FFE0 devices:
- * - JK BMS are the most common FFE0 devices and their names are user defined, so the two JK
- *   probes stay first: a renamed NEEY waits for two quick JK timeouts instead of every renamed JK
- *   BMS waiting for the NEEY probe (0.3 s listen plus up to 2 x 1.5 s for the sum8 attempts and
- *   1 s for the xor8 attempt).
- * - ANT names keep the "ANT-BLE" form and rank the ANT drivers first, so NEEY before ANT costs
- *   ANT devices nothing and saves renamed NEEY units two ANT probes.
- * - Daly drivers use other GATT services; Atorch stays last as its index.js explains (passive
- *   listener, the default demo stays `jk-ble`, which comes before this family's demo).
+ * Registration (spec 11.6): this family is not verified with real devices yet, so it comes after
+ * every verified driver: on FFE0 after JK, ANT and Atorch (the full array and order are in
+ * packages/bms-drivers/src/index.js). Candidates are ranked by name first, so a unit with a
+ * default name (GW-..., EK-...) is probed as NEEY first anyway; the order only matters for renamed
+ * or unnamed FFE0 devices, which now wait for the JK and ANT probes and the Atorch listen window
+ * (3 s) before the NEEY probe (0.3 s listen plus up to 2 x 1.5 s for the sum8 attempts and 1 s for
+ * the xor8 attempt). Up to 0.1.8 NEEY sat between JK and ANT. The default demo stays `jk-ble`,
+ * which comes before this family's demo.
  * The order does not affect safety: the NEEY probe is a read request, and the foreign probes a
  * NEEY unit can receive on FFE1 (JK 0x97, ANT `7E A1`, ANT legacy `DB DB 00 00 00 00`) fail the
  * NEEY address, length, checksum and end marker checks and cannot look like a write (function

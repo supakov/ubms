@@ -14,42 +14,56 @@ UART and RS485 through USB adapters), shows live data and reads and writes the d
   Dutch, Czech, Turkish.
 - Demo mode with simulated devices that speak the real protocols.
 
-Supported devices: **JK BMS** (Jikong), **ANT BMS**, **Daly BMS**, **JBD BMS** (and the brands built
-on it), **Seplos BMS**, **KS BMS** boards (KS48100 and similar, experimental), **Deye** batteries, active balancers from **JK**, **NEEY** (Heltec) and **Daly**, **Atorch** meters
-and electronic loads, **BLUETTI**, **EcoFlow** and **Fossibot** (AFERIY, Sydpower) power stations and **Marstek** Venus home batteries (experimental).
+Supported devices, verified with real devices: **JK BMS** (Jikong) and JK active balancers,
+**ANT BMS**, **JBD BMS** (and the brands built on it), **Daly BMS** and Daly active balancers,
+**Atorch** meters and electronic loads. These come first in the device type list and in automatic
+detection.
+
+Also supported, not verified with real devices yet (marked "not verified" in the device type
+list): **NEEY** (Heltec) active balancers, **KS BMS** boards (KS48100 and similar), the JBD UP rack
+BMS, **Deye** batteries, **Seplos BMS**, **BLUETTI**, **EcoFlow** and **Fossibot** (AFERIY, Sydpower)
+power stations and **Marstek** Venus home batteries.
+
+Verified with real devices:
 
 | Driver | Devices and protocol | Links | Settings (writable / read only / actions) |
 | --- | --- | --- | --- |
 | `jk-ble` | JK BMS JK02 (24S and 32S, hardware and firmware 11+ incl. JK-PB) and JK04 | Bluetooth | 32S: 64 / 30 / 9, 24S: 32 / 19 / 0, JK04: 6 / 1 / 0 |
 | `jk-pb-rs485` | JK-PB inverter BMS, frame triggers and Modbus writes | RS485 | 47 / 45 / 0 |
 | `jk-uart` | JK-B series, "4E 57" protocol on the GPS/UART port | UART, RS485 | 3 / 35 / 0 |
-| `ant` | ANT BMS from about 2021 (7E A1 frames) | Bluetooth, UART | 49 + switches / 36 / 14 |
-| `ant-legacy` | ANT BMS up to about 2020 (140-byte status) | Bluetooth, UART | switches / 34 / 2 |
-| `daly-modbus` | Daly BMS with the newer Modbus protocol (D2 and 0x81 flavours) | Bluetooth, UART, RS485 | D2: 35 / 5 / 3, 0x81: 7 / 50 / 0 |
-| `daly` | Daly BMS, classic 13-byte A5 protocol | Bluetooth, UART, RS485 | 37 / 14 / 1 |
 | `jk-balancer-ble` | JK active balancers with the JK04 protocol (JK-B2A16S, JK-B2A24S, JK-B5A24S) | Bluetooth | 6 / 1 / 0 |
 | `jk-balancer-rs485` | JK-DZ11-B2A24S active balancer, "55 AA" requests and "EB 90" answers | RS485 | 4 / 1 / 0 |
-| `atorch` | Atorch DC and AC meters, USB testers and DL24 electronic loads, "FF 55" protocol (load control over PX100 is experimental) | Bluetooth | AC: 2 / 0 / 7, DC: 2 / 0 / 8, USB: 0 / 1 / 8 |
-| `neey-ble` | NEEY (Heltec, EnerKey) active balancers GW-24S4EB, EK-24S4EB, EK-16S2EB and newer, two settings layouts | Bluetooth | V1: 6 / 3–4 / 0, V2: 1 / 33 / 0 |
-| `daly-balancer` | Daly active balancers, Modbus D2 protocol | Bluetooth, UART | 4 / 2 / 0 |
+| `ant` | ANT BMS from about 2021 (7E A1 frames) | Bluetooth, UART | 49 + switches / 36 / 14 |
+| `ant-legacy` | ANT BMS up to about 2020 (140-byte status) | Bluetooth, UART | switches / 34 / 2 |
 | `jbd` | JBD (Jiabaida) BMS and the brands built on it (Xiaoxiang app, Overkill Solar and others), "DD A5" protocol | Bluetooth, UART, RS485 | 59 / 26 / 2 (serial 57 / 26 / 2) |
+| `daly-modbus` | Daly BMS with the newer Modbus protocol (D2 and 0x81 flavours) | Bluetooth, UART, RS485 | D2: 35 / 5 / 3, 0x81: 7 / 50 / 0 |
+| `daly` | Daly BMS, classic 13-byte A5 protocol | Bluetooth, UART, RS485 | 37 / 14 / 1 |
+| `daly-balancer` | Daly active balancers, Modbus D2 protocol | Bluetooth, UART | 4 / 2 / 0 |
+| `atorch` | Atorch DC and AC meters, USB testers and DL24 electronic loads, "FF 55" protocol (load control over PX100 is experimental) | Bluetooth | AC: 2 / 0 / 7, DC: 2 / 0 / 8, USB: 0 / 1 / 8 |
+
+Not verified with real devices yet:
+
+| Driver | Devices and protocol | Links | Settings (writable / read only / actions) |
+| --- | --- | --- | --- |
+| `neey-ble` | NEEY (Heltec, EnerKey) active balancers GW-24S4EB, EK-24S4EB, EK-16S2EB and newer, two settings layouts | Bluetooth | V1: 6 / 3–4 / 0, V2: 1 / 33 / 0 |
+| `ks-ble` | KS BMS boards KS48100, KS48200, KS48300 in wall mounted 16S LiFePO4 packs ("lithium battery wifi" app), "7B" frames through the Bluetooth module (experimental) | Bluetooth | 0 / 43 / 0 |
 | `jbd-up-rs485` | JBD UP series, Modbus style protocol (experimental) | RS485 | read only |
+| `deye-rs485` | Deye low voltage batteries (LVESS BMS: SE-G5.1 Pro, SE-F Pro-C, RW-M6.1, AI-W5.1 and others), "AA 55" protocol on the RS485 pins of the PCS port | RS485 | read only |
+| `deye-ble` | Deye batteries with Bluetooth (names `BAT...`), the same frames in an AES encrypted session | Bluetooth | read only |
+| `deye-can` | Deye batteries over the inverter CAN bus (Pylontech style frames) through an SLCAN USB-CAN adapter; chosen explicitly, never auto-detected | CAN (SLCAN adapter) | read only |
 | `seplos-v3` | Seplos BMS version 3, Modbus RTU | Bluetooth, RS485 | 170 / 8 / 2 |
 | `seplos-v2-ble` | Seplos BMS version 2 through its Bluetooth module (binary 7E frames) | Bluetooth | 150 / 1 / 0 |
 | `seplos-v2` | Seplos BMS version 2, ASCII "~20" protocol | RS485, RS232 | 150 / 1 / 0 |
-| `ks-ble` | KS BMS boards KS48100, KS48200, KS48300 in wall mounted 16S LiFePO4 packs ("lithium battery wifi" app), "7B" frames through the Bluetooth module (experimental) | Bluetooth | 0 / 43 / 0 |
 | `bluetti-ble` | BLUETTI power stations over Bluetooth, Modbus RTU: AC200PL, AC200L, AC200M, AC300, AC500, EB3A, EP500 (V1 registers) and AC180P, AC2A, AC60 and newer (V2 registers); also units with encrypted Bluetooth (AC180, AC70, Elite and others) through the handshake of the BLUETTI app (experimental, the encrypted path is not tested on hardware yet) | Bluetooth | AC and DC output switches (read only where unconfirmed) |
 | `marstek-ble` | Marstek Venus E (v1/v2 and 3.0), Venus A and Venus D home batteries, "73 ... 23" frames without encryption: grid and backup power, 16 cells and temperatures from the BMS (experimental) | Bluetooth | 4–6 / 0–2 / 0 |
 | `fossibot-ble` | Fossibot F2400 and F3600 Pro, AFERIY P210, P280 and P310 and other Sydpower stations with the original register map (experimental) | Bluetooth | 9 / 5 / 0 |
 | `ecoflow-ble` | EcoFlow RIVER 2, RIVER 3, DELTA 2, DELTA 2 Max, DELTA 3 and DELTA Pro 3 power stations, encrypted Bluetooth session with the serial number and the user ID of the EcoFlow account. The key table of the EcoFlow app is built in; the demo shows the whole session (experimental) | Bluetooth | 5–6 / 0–1 / 0, plus the serial number and the user ID |
-| `deye-rs485` | Deye low voltage batteries (LVESS BMS: SE-G5.1 Pro, SE-F Pro-C, RW-M6.1, AI-W5.1 and others), "AA 55" protocol on the RS485 pins of the PCS port | RS485 | read only |
-| `deye-ble` | Deye batteries with Bluetooth (names `BAT...`), the same frames in an AES encrypted session | Bluetooth | read only |
-| `deye-can` | Deye batteries over the inverter CAN bus (Pylontech style frames) through an SLCAN USB-CAN adapter; chosen explicitly, never auto-detected | CAN (SLCAN adapter) | read only |
 
 Parameters whose encoding is not confirmed by captures or vendor documents are shown read only.
 
-Tested with real devices (2026-11-23): connecting and reading ANT (ANT-BLE20PHUB), Daly, JK and JBD
-BMS. Logins with passwords other than the built-in defaults have not been tested yet.
+Tested with real devices: connecting and reading ANT (ANT-BLE20PHUB), Daly, JK and JBD BMS
+(2026-11-23); the families JK, ANT, JBD, Daly and Atorch count as verified since 2026-12-12.
+Logins with passwords other than the built-in defaults have not been tested yet.
 Most drivers ship a simulator, so the demo mode shows their protocol without hardware (all except
 `jk-balancer-ble`, `jk-pb-rs485`, `jk-uart` and `ant-legacy`). See
 [docs/protocols](docs/protocols/) for the details and sources.

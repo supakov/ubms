@@ -262,7 +262,7 @@ profile), `~/Library/Application Support/io.github.ubms.desktop` on macOS,
 The history commands are app commands like the Bluetooth and serial ones: Tauri allows an app's
 own commands in every window while the app defines no permissions for them.
 `capabilities/default.json` holds `core:default` and `core:window:allow-destroy` (see "Closing
-the window"). `scripts/tauri-mock.js` implements the same commands in memory for the headless
+the window") and the two opener permissions (see "Links to other sites"). `scripts/tauri-mock.js` implements the same commands in memory for the headless
 smoke test (data folder `C:/ubms-mock/history`, portable; a reload of the page keeps the data,
 like files).
 
@@ -329,6 +329,25 @@ buffered readings (waiting at most 1.5 s), then Tauri's JavaScript API destroys 
 needs the `core:window:allow-destroy` permission. Without that permission the window could not
 be closed. Not yet checked with the real app: whether readings were lost on close before, and
 that closing still works on every platform (see Open points).
+
+### Links to other sites
+
+A Tauri window ignores `target="_blank"` and would load any other link in place of the app. The
+desktop app therefore opens links to other sites (More: source code, release notes, the build
+commit and the download links of the release files) in the default browser:
+
+- Rust: the official opener plugin (`tauri-plugin-opener`), built with
+  `open_js_links_on_click(false)`. Its own click handler looks for the link from the event target
+  in the light DOM and misses the links that the web app renders inside shadow roots.
+- Capability: `opener:allow-open-url` with the scope `opener:allow-default-urls` (http, https,
+  mailto and tel).
+- JavaScript: `apps/web/src/links.js` listens for `click` (primary button) and `auxclick` (middle
+  button) on the document, takes the nearest link from `event.composedPath()` and, when its address
+  leaves the app's origin, cancels the navigation and calls
+  `invoke('plugin:opener|open_url', { url })`. A failure is written to the protocol log. Links
+  inside the app (`#/prefs`) are left alone. The browser builds do not install the handler.
+- `scripts/tauri-mock.js` records the URLs in `window.__tauriMock.openedUrls`; the smoke test
+  clicks the release notes link and a download link under More.
 
 ### Reload and exit
 

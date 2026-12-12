@@ -545,8 +545,13 @@ const scenarios = [
       hash: '/connect',
       steps: [
         { eval: hasText('ubms'), shot: 'connect-phone' },
+        // Device types: the verified families first, the others marked "not verified".
+        {
+          eval: `(() => { const o = (v) => ${viewPart('view-connect', 'select')}?.querySelector('option[value="' + v + '"]'); return o('family:jk').index < o('family:neey').index && o('jk-ble').textContent === 'JK02 / JK04 (Bluetooth)' && o('neey-ble').textContent.endsWith(' (not verified)') && o('family:neey').textContent.endsWith(' (not verified)') && !o('family:jbd').textContent.includes('not verified') && o('jbd-up-rs485') === null; })()`,
+        },
         // The browser has no plugins: no Plugins row in More, and the view says so.
         { hash: '/more', shot: 'more-phone' },
+        { eval: hasText('Also supported, not verified with real devices yet: NEEY') },
         { eval: `!!${viewPart('view-more', 'ui-list-row')} && !${viewPart('view-more', 'ui-list-row[href="#/plugins"]')}` },
         // About: the release notes of this version and, in the browser, direct links to its files.
         { eval: `(${viewPart('view-more', 'a[href*="/releases/tag/v"]')}?.href ?? '').endsWith(${JSON.stringify(`/releases/tag/v${version}`)})` },
@@ -740,8 +745,16 @@ const scenarios = [
         { eval: `window.ubms.state.plugins.failures.map((f) => f.file).join() === 'huge.js,zz-broken.js' && window.ubms.state.plugins.dirs.join() === 'C:/ubms-mock/plugins'` },
         { eval: `window.ubms.log.entries().some((e) => e.source === 'plugins' && /Plugin example-bms\\.js loaded/.test(e.text ?? ''))` },
         { eval: `!!${viewPart('view-more', 'ui-list-row[href="#/plugins"]')}`, shot: 'tauri-more-phone' },
-        // The desktop app links to its release notes but not to the downloads.
-        { eval: `!!${viewPart('view-more', 'a[href*="/releases/tag/"]')} && !${viewPart('view-more', '.downloads')}` },
+        // The desktop app links to its release notes and the downloads, and opens both in the
+        // default browser (opener plugin) instead of loading them in the window.
+        { eval: `!!${viewPart('view-more', 'a[href*="/releases/tag/"]')} && ${viewPart('view-more', '.downloads')}?.querySelectorAll('a').length === 9` },
+        {
+          eval: `(${viewPart('view-more', 'a[href*="/releases/tag/"]')}.click(), ${viewPart('view-more', '.downloads a[title="ubms.html"]')}.click(), true)`,
+          wait: 300,
+        },
+        {
+          eval: `window.__tauriMock.openedUrls.length === 2 && /\\/releases\\/tag\\/v/.test(window.__tauriMock.openedUrls[0]) && /\\/releases\\/download\\/v[^/]+\\/ubms\\.html$/.test(window.__tauriMock.openedUrls[1]) && location.hash === '#/more'`,
+        },
         { hash: '/plugins', wait: 900, shot: 'tauri-plugins-phone' },
         ...hasTexts('C:/ubms-mock/plugins', 'Example BMS', 'example-bms.js', 'EXB1 example protocol'),
         // The plugin that failed in register() and the file the bridge refused.

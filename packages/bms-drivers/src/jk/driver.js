@@ -1040,6 +1040,7 @@ export const jkBleDefinition = {
   vendor: JK_VENDOR,
   protocol: msg('JK02 / JK04 (Bluetooth)'),
   deviceType: 'bms',
+  verified: true,
   description: msg('JK BMS and JK-PB over Bluetooth (JK02 protocol, 24 and 32 cell layouts) and JK04 active balancers.'),
   links: {
     ble: {
@@ -1065,6 +1066,7 @@ export const jkPbDefinition = {
   vendor: JK_VENDOR,
   protocol: msg('JK-PB RS485 (Modbus)'),
   deviceType: 'bms',
+  verified: true,
   description: msg('JK-PB inverter BMS on its RS485 port: Modbus trigger requests that return the full data frames.'),
   links: {
     serial: {
@@ -1082,6 +1084,7 @@ export const jkUartDefinition = {
   vendor: JK_VENDOR,
   protocol: msg('JK-B UART (4E 57)'),
   deviceType: 'bms',
+  verified: true,
   description: msg('JK-B smart BMS on the UART or RS485 "GPS" port (4E 57 protocol). Only the MOSFET and balancer switches are written.'),
   links: {
     serial: {

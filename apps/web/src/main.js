@@ -3,6 +3,7 @@ import * as transport from '@ubms/transport';
 import { AppController } from './controller.js';
 import { loadDesktopPlugins } from './plugins.js';
 import { loadDesktopKeys } from './keys.js';
+import { openLinksOutside, tauriOpenUrl } from './links.js';
 import { registerTranslations } from './locales/index.js';
 import './app.js';
 
@@ -26,6 +27,14 @@ function mount() {
   // Dev helper: #/connect?demo=jk-ble starts a demo session directly (used by the smoke test).
   const demo = new URLSearchParams(location.hash.split('?')[1] ?? '').get('demo');
   if (demo) ctrl.connectDemo(demo).catch((err) => console.error(err));
+}
+
+// The desktop window cannot show other sites: their links (More, About, release notes, downloads)
+// open in the default browser.
+if (transport.isTauri()) {
+  openLinksOutside(tauriOpenUrl, {
+    onError: (err, url) => ctrl.log.warn(`Opening ${url} in the browser failed: ${err instanceof Error ? err.message : String(err)}`),
+  });
 }
 
 // The desktop app loads its plugins (docs/plugins.md) and its key files (docs/key-files.md)

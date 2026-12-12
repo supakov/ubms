@@ -96,13 +96,13 @@ function decodeVector(v) {
 const others = drivers.filter((d) => d.family !== 'neey');
 
 /**
- * The app's definitions with this family where spec 11.6 recommends it (after the JK family,
- * before ANT); the app's own list once the family is registered there.
+ * The app's definitions with this family where spec 11.6 places it (the first driver that is not
+ * verified, after JK, ANT, JBD, Daly and Atorch); the app's own list once the family is registered.
  */
 function appDrivers() {
   if (drivers.some((d) => d.id === 'neey-ble')) return drivers;
-  const lastJk = others.map((x) => x.family).lastIndexOf('jk');
-  return [...others.slice(0, lastJk + 1), ...neeyDrivers, ...others.slice(lastJk + 1)];
+  const lastVerified = others.map((x) => !!x.verified).lastIndexOf(true);
+  return [...others.slice(0, lastVerified + 1), ...neeyDrivers, ...others.slice(lastVerified + 1)];
 }
 
 const own = vectors.filter((/** @type {any} */ v) => !v.expected?.foreign);
@@ -730,7 +730,7 @@ test('definition: NEEY balancer on FFE0 / FFE1, names, filters and demo', () => 
 });
 
 test('registration: a temporary registry with the existing drivers keeps working (spec 11.6)', () => {
-  // Recommended place: after the JK family, before ANT.
+  // Place: the first driver that is not verified, after JK, ANT and Atorch on FFE0.
   const combined = appDrivers();
   const registry = new DriverRegistry(combined);
   assert.equal(registry.list().length, others.length + 1);
@@ -740,9 +740,9 @@ test('registration: a temporary registry with the existing drivers keeps working
   const order = registry.bleCandidates({ name: 'Backup BMS', services: ffe0 }).map((c) => c.definition.id);
   const n = order.indexOf('neey-ble');
   assert.ok(n > 0, 'NEEY is a candidate for an unnamed FFE0 device');
-  assert.ok(order.slice(0, n).every((id) => id.startsWith('jk')), `only JK probes before NEEY: ${order.join(', ')}`);
-  assert.ok(order.indexOf('ant') > n);
-  assert.equal(order.at(-1), 'atorch');
+  assert.ok(order.slice(0, n).every((id) => /^(jk|ant|atorch)/.test(id)), `only verified FFE0 drivers before NEEY: ${order.join(', ')}`);
+  assert.equal(order[n - 1], 'atorch');
+  assert.equal(order.at(-1), 'neey-ble');
   // Default names rank NEEY first; other families keep their own names.
   for (const name of ['GW-24S4EB', 'EK-24S4EB', 'EK-24S200A', 'GW-24Srenamed1']) {
     assert.equal(registry.bleCandidates({ name, services: ffe0 })[0].definition.id, 'neey-ble', name);
@@ -1274,7 +1274,7 @@ test('session: Bluetooth auto detection in a registry with every family (default
       assert.equal(session.definition?.id, 'neey-ble', name);
       assert.equal(session.variant, 'NEEY_V1');
       if (name === 'EK-24S4EB') assert.deepEqual(probed, ['neey-ble']);
-      else assert.ok(probed.slice(0, -1).every((id) => id.startsWith('jk')), `JK probes first: ${probed.join(', ')}`);
+      else assert.ok(probed.slice(0, -1).every((id) => /^(jk|ant|atorch)/.test(id)), `JK, ANT and Atorch probes first: ${probed.join(', ')}`);
       // The foreign probes before it were not taken for requests, let alone writes.
       for (const sim of sims) assert.ok(sim.received.every((/** @type {any} */ q) => q.function === P.FUNCTION.READ));
       await until(() => session.snapshot);

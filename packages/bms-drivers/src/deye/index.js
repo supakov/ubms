@@ -19,17 +19,12 @@ import { deyeBleDefinition, deyeCanDefinition, deyeRs485Definition } from './dri
  *   the adapter commands C, S6 and L (plus C and O when no other node acknowledges, a lone
  *   battery) and then only listens; it never transmits a CAN frame.
  *
- * Registration (spec 11.4) in packages/bms-drivers/src/index.js:
- *
- *   [...jkDrivers, ...neeyDrivers, ...antDrivers, jbdDefinition, ...dalyBalancerDrivers,
- *    ...dalyDrivers, jbdUpRs485Definition, deyeRs485Definition, ...seplosDrivers,
- *    deyeBleDefinition, ...atorchDrivers]
- *
- * plus `deyeCanDefinition` anywhere, kept out of automatic detection. `deye-rs485` goes before
- * Seplos: otherwise a Deye pack first sits through the three Seplos trials (19200 Modbus, 19200
- * ASCII, 9600 ASCII, where an LVESS pack may answer the '~' request with an empty RTN 0 frame that
- * Seplos rejects). `deye-ble` only matters for ties, so it goes after Seplos and before Atorch,
- * which stays last.
+ * Registration (spec 11.4): not verified with real devices yet, so after every verified driver
+ * (JK, ANT, JBD, Daly, Atorch), see packages/bms-drivers/src/index.js; `deyeCanDefinition` anywhere,
+ * kept out of automatic detection. `deye-rs485` goes right after `jbd-up-rs485` and before Seplos:
+ * otherwise a Deye pack first sits through the three Seplos trials (19200 Modbus, 19200 ASCII,
+ * 9600 ASCII, where an LVESS pack may answer the '~' request with an empty RTN 0 frame that Seplos
+ * rejects). `deye-ble` only matters for ties (service FFF1 is its own), so it goes after Seplos.
  * @type {import('../index.js').DriverDefinitionWithDemo[]}
  */
 export const deyeDrivers = [deyeRs485Definition, deyeBleDefinition, deyeCanDefinition];

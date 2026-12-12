@@ -566,6 +566,7 @@ export const dalyBalancerDefinition = {
   vendor: DALY_BALANCER_VENDOR,
   protocol: PROTOCOL,
   deviceType: 'balancer',
+  verified: true,
   description: msg(
     'Daly smart active balancers (1 A, 3 to 24 cells) over the Daly Bluetooth module or the UART port: cell voltages, board temperature, balancing state, balancer switch, start voltage, start difference and sleep time.',
   ),

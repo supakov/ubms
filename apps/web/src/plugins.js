@@ -410,7 +410,9 @@ export async function loadPlugins({ list, registry, log, api, importModule = imp
           fail(entry.file, bad.message, bad.params);
           continue;
         }
-        registry.register(def);
+        // The project has not checked plugin drivers with real devices: never shown as verified, and
+        // registered after the built-in drivers (packages/bms-core/src/driver.js `verified`).
+        registry.register({ ...def, verified: false });
       } catch (err) {
         fail(entry.file, msg('The plugin could not be loaded: {error}'), { error: errorText(err) });
         continue;

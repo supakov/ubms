@@ -483,6 +483,7 @@ export const jkBalancerBleDefinition = {
   vendor: JK_VENDOR,
   protocol: msg('JK04 balancer (Bluetooth)'),
   deviceType: 'balancer',
+  verified: true,
   description: msg(
     'JK active balancers with the JK04 Bluetooth protocol (JK-B2A16S, JK-B2A24S, JK-B5A24S): cell voltages, lead resistances, balance current and settings. If the balancer is not listed, show all devices.',
   ),
@@ -515,6 +516,7 @@ export const jkBalancerRs485Definition = {
   vendor: JK_VENDOR,
   protocol: msg('JK balancer RS485'),
   deviceType: 'balancer',
+  verified: true,
   description: msg('JK active balancer with the RS485 option (JK-DZ11-B2A24S): cell voltages, balancing state and temperature; balancer switch, trigger voltage, maximum balance current and cell count.'),
   links: {
     serial: {

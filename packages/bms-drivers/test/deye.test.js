@@ -1266,6 +1266,7 @@ test('demo entries connect like the app demo', async () => {
 /** The existing drivers with this family in the recommended places (spec 11.4). */
 function combinedDrivers() {
   // Works before and after the family is registered in src/index.js.
+  if (drivers.some((d) => d.family === 'deye')) return drivers;
   const others = drivers.filter((d) => d.family !== 'deye');
   const out = [...others];
   const up = out.findIndex((d) => d.id === 'jbd-up-rs485');
@@ -1320,7 +1321,8 @@ test('registry: this family together with the existing drivers', async () => {
   assert.equal(ids.indexOf('deye-rs485'), ids.indexOf('jbd-up-rs485') + 1);
   assert.ok(ids.indexOf('deye-rs485') < ids.indexOf('seplos-v3'));
   assert.ok(ids.indexOf('deye-ble') > ids.indexOf('seplos-v2'));
-  if (ids.includes('atorch')) assert.ok(ids.indexOf('deye-ble') < ids.indexOf('atorch'));
+  // Not verified with real devices: after every verified driver (Atorch is the last of them).
+  assert.ok(ids.indexOf('deye-ble') > ids.indexOf('atorch') && ids.indexOf('deye-rs485') > ids.indexOf('atorch'));
 
   // Bluetooth: FFF1 is used by no other family; the BAT name ranks it first.
   const fff1 = registry.bleCandidates({ name: 'BAT2312345678901', services: [canonicalUuid(0xfff1)] });

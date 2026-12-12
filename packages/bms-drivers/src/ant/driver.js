@@ -1058,6 +1058,7 @@ export const antDefinition = {
   vendor: ANT_VENDOR,
   protocol: msg('ANT 2021+ protocol'),
   deviceType: 'bms',
+  verified: true,
   description: msg('ANT BMS boards from about mid 2021 on (frames starting with 7E A1), over Bluetooth or the UART port.'),
   links: {
     ble: {
@@ -1080,6 +1081,7 @@ export const antLegacyDefinition = {
   vendor: ANT_VENDOR,
   protocol: msg('ANT legacy protocol'),
   deviceType: 'bms',
+  verified: true,
   description: msg('ANT BMS boards up to about 2020 (140 byte status frames starting with AA 55 AA FF), over Bluetooth Low Energy or the UART port.'),
   links: {
     ble: {

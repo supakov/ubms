@@ -173,7 +173,10 @@ service filters of the selected drivers, plus every GATT service any candidate m
 filtered, the UI says so and the chooser lists all devices; the user can also force "show all".
 After connecting, the session lists the available services, ranks candidates
 (`bleCandidates()`: name matches first, then registration order) and probes them one by one on
-their GATT profile. The first driver whose probe returns a result wins.
+their GATT profile. The first driver whose probe returns a result wins. Drivers that have worked
+with real devices (`verified: true` in the definition) are registered before all others, so among
+equal name ranks they are probed first; the type selector lists them first too and marks the
+others "not verified".
 
 A single protocol choice (the type selector, or a recent device, which the app reconnects with
 the driver it was last connected with) skips the registration order. The registry therefore puts

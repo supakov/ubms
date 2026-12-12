@@ -1095,6 +1095,7 @@ export const jbdDefinition = {
   vendor: JBD_VENDOR,
   protocol: msg('JBD DD A5 (Bluetooth, UART, RS485)'),
   deviceType: 'bms',
+  verified: true,
   description: msg(
     'JBD (Jiabaida) smart BMS and the brands built on it (Xiaoxiang app, Overkill Solar, LLT Power, ECO-WORTHY and others): live data, protection counters, EEPROM settings in factory mode and MOSFET switches.',
   ),

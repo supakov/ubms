@@ -720,6 +720,7 @@ export const atorchDefinition = {
   vendor: ATORCH_VENDOR,
   protocol: msg('Atorch FF 55 (Bluetooth)'),
   deviceType: 'meter',
+  verified: true,
   experimental: true,
   description: msg('Atorch meters, USB testers and DL24 electronic loads that push a report every second over Bluetooth LE. Detection only listens and never writes.'),
   links: {

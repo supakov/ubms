@@ -114,6 +114,7 @@ The app checks each one:
 | `deviceType` | `bms`, `balancer`, `meter` (power meters and electronic loads) or `powerstation` (portable power stations, with inputs and outputs in the snapshot `ports`). |
 | `description` | optional English text shown when the driver is chosen. |
 | `experimental` | optional boolean. |
+| `verified` | ignored: plugin drivers are always listed as "not verified" in the type list, because the project has not tried them with real devices. Built-in drivers that have worked with real devices carry `verified: true`. |
 | `probeBefore` | optional list of driver ids that also accept this driver's devices. When the user chooses one of them on its own (or a recent device remembers it), detection probes this driver first. Only drivers registered later are affected: a plugin can name its own later drivers or those of later plugins, never a built-in driver. |
 | `links` | at least one of `ble` and `serial`. |
 | `links.ble.profiles` | non-empty list of `{ id, label?, service, notify, write, writeMode?, chunkSize?, chunkDelayMs? }`. UUIDs as 16 or 32 bit numbers (`0xffe0`), short hex texts (`'ffe0'`) or full UUIDs. `writeMode`: `auto`, `with-response`, `without-response` or `prefer-without-response`; `chunkSize` 1 to 512 (default 20). |

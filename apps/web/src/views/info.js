@@ -74,7 +74,9 @@ export class ViewInfo extends AppView {
     /** @type {Array<[string, string]>} */
     const link = [];
     if (device) {
-      link.push([t('Protocol'), `${t(device.protocol)}${device.variant ? ` (${device.variant})` : ''}`]);
+      const protocol = `${t(device.protocol)}${device.variant ? ` (${device.variant})` : ''}`;
+      const verified = this.ctrl.registry.get(device.driverId)?.verified;
+      link.push([t('Protocol'), verified ? protocol : t('{name} (not verified)', { name: protocol })]);
       link.push([t('Driver'), device.driverId]);
     }
     const l = /** @type {any} */ (this.ctrl.session.link?.describe() ?? {});

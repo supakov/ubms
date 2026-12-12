@@ -44,6 +44,10 @@ import { msg } from './msg.js';
  * @property {{ ble?: BleRequirements, serial?: SerialRequirements }} links
  * @property {(ctx: DriverContext) => BaseDriver} create
  * @property {boolean} [experimental]
+ * @property {boolean} [verified] true once the driver has worked with real devices (README,
+ *   "Tested with real devices"). The type selector marks the other definitions "not verified", and
+ *   verified definitions are registered first, so they come first in the type selector and in
+ *   detection order. Plugin drivers are never verified (apps/web/src/plugins.js)
  * @property {string[]} [probeBefore] ids of definitions registered after this one that also accept
  *   its devices, for example a BMS driver that reads a balancer as an idle BMS. Detection probes
  *   this definition first even when one of them is chosen on its own (the type selector or a

@@ -7,10 +7,11 @@ import { ksDefinition } from './driver.js';
  *   for the "type 2" boards, accepted only for a plausible status (spec 6).
  *
  * Registration (spec 6): KS shares the FF00 layout with JBD (and the Daly fallback layout). The
- * modules advertise no recognisable name, so the registration order decides: `ks-ble` right after
- * `jbd`. A JBD answers its own probe in about 0.25 s and never gets a 7B frame; a KS module first
- * sits through the unanswered JBD reads (about 3.75 s), and a Daly module on FF00 pays the two
- * unanswered KS reads (2.5 s). Choosing the KS type in the connect screen skips the other probes.
+ * modules advertise no recognisable name, so the registration order decides. `ks-ble` is not
+ * verified with real devices yet, so it comes after the verified JBD and Daly drivers: a JBD
+ * answers its own probe in about 0.25 s and never gets a 7B frame, a Daly module on FF00 no longer
+ * pays the KS reads, and a KS module first sits through the unanswered JBD and Daly reads. Choosing
+ * the KS type in the connect screen skips the other probes.
  * @type {import('../index.js').DriverDefinitionWithDemo[]}
  */
 export const ksDrivers = [ksDefinition];

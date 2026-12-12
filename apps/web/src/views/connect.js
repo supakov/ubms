@@ -312,20 +312,26 @@ export class ViewConnect extends AppView {
     `;
   }
 
-  /** @param {'ble'|'serial'} kind */
+  /**
+   * Device type list: families in registration order, so the verified ones come first. Drivers
+   * that have not worked with real devices yet are marked, and so is "any protocol" of a family
+   * without a verified driver (packages/bms-core/src/driver.js `verified`).
+   * @param {'ble'|'serial'} kind
+   */
   #typeSelect(kind) {
     const { prefs } = this.sc.value;
     const families = this.ctrl.registry.families().filter((f) => f.drivers.some((d) => d.links[kind]));
+    const mark = (/** @type {boolean | undefined} */ verified, /** @type {string} */ name) => (verified ? name : t('{name} (not verified)', { name }));
     return html`<label class="field">
       ${t('Device type')}
       <select @change=${(/** @type {any} */ e) => this.ctrl.setPref('selection', e.target.value)} .value=${prefs.selection}>
         <option value="auto" .selected=${prefs.selection === 'auto'}>${t('Detect automatically')}</option>
         ${families.map(
           (f) => html`<optgroup label=${f.vendor}>
-            <option value=${`family:${f.id}`} .selected=${prefs.selection === `family:${f.id}`}>${t('{vendor}, any protocol', { vendor: f.vendor })}</option>
+            <option value=${`family:${f.id}`} .selected=${prefs.selection === `family:${f.id}`}>${mark(f.drivers.some((d) => d.verified), t('{vendor}, any protocol', { vendor: f.vendor }))}</option>
             ${f.drivers
               .filter((d) => d.links[kind])
-              .map((d) => html`<option value=${d.id} .selected=${prefs.selection === d.id}>${t(d.protocol)}</option>`)}
+              .map((d) => html`<option value=${d.id} .selected=${prefs.selection === d.id}>${mark(d.verified, t(d.protocol))}</option>`)}
           </optgroup>`,
         )}
       </select>

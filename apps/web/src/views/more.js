@@ -97,10 +97,10 @@ export class ViewMore extends AppView {
                 <span>${t('Source code and releases')}: <a href=${__APP_REPOSITORY__} target="_blank" rel="noopener">${__APP_REPOSITORY__.replace(/^https?:\/\//, '')}</a></span>
                 <span><a href=${releasePageUrl(__APP_REPOSITORY__, __APP_VERSION__)} target="_blank" rel="noopener">${t('Release notes {version}', { version: __APP_VERSION__ })}</a></span>
               </div>
-              ${env.tauri ? nothing : this.renderDownloads(__APP_REPOSITORY__, __APP_VERSION__)}`
+              ${this.renderDownloads(__APP_REPOSITORY__, __APP_VERSION__)}`
           : nothing}
         <p>${t('Open source viewer and configurator for battery management systems. Works offline: the whole app is a single HTML file and talks to the device directly from the browser.')}</p>
-        <p>${t('Supported devices: {list}.', { list: this.ctrl.registry.families().map((f) => f.vendor).join(', ') })}</p>
+        ${this.renderDevices()}
         <p>${t('Changing BMS settings is at your own risk. Wrong values can damage cells, the BMS or connected equipment.')}</p>
         <p class="faint" style="font-size:.8rem">MIT License · © 2026 ubms contributors</p>
         <p class="faint" style="font-size:.8rem">
@@ -113,8 +113,20 @@ export class ViewMore extends AppView {
   }
 
   /**
-   * Direct links to the files of the running version's GitHub release, grouped by platform. Shown
-   * in the browser builds (ubms.html and the online version), not in the desktop app.
+   * Supported device families: those with a driver that has worked with real devices, then the
+   * others (packages/bms-core/src/driver.js `verified`).
+   */
+  renderDevices() {
+    const families = this.ctrl.registry.families();
+    const verified = families.filter((f) => f.drivers.some((d) => d.verified)).map((f) => f.vendor);
+    const others = families.filter((f) => !f.drivers.some((d) => d.verified)).map((f) => f.vendor);
+    return html`<p>${t('Supported devices: {list}.', { list: verified.join(', ') })}</p>
+      ${others.length ? html`<p>${t('Also supported, not verified with real devices yet: {list}.', { list: others.join(', ') })}</p>` : nothing}`;
+  }
+
+  /**
+   * Direct links to the files of the running version's GitHub release, grouped by platform. The
+   * desktop app opens them in the default browser (../links.js), which downloads the file.
    * @param {string} repository
    * @param {string} version
    */

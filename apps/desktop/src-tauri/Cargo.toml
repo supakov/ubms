@@ -20,6 +20,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
+# Opens links of the web app (More, About) in the default browser: the window would otherwise load
+# them in place of the app. Its own click handler is off, apps/web/src/links.js does that part.
+tauri-plugin-opener = "2"
 serde_json = "1"
 # Bluetooth LE: bluest keeps one object per native GATT characteristic, so two characteristics
 # with the same UUID in one service (JK BMS: write FFE1 and notify FFE1) stay distinct.

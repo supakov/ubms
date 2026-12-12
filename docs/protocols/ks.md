@@ -206,10 +206,13 @@ The probe reads the status `7B 01 00 7D` and then, without an answer, `7B 61 00 
 a status frame with a pack voltage between 1 and 120 V, SOC and SOH up to 100 % and a remaining
 capacity not far above the full capacity. Nothing else is sent.
 
-`ks-ble` is registered right after `jbd`. A JBD answers its own probe in about 0.25 s; a KS module
-sits through the unanswered JBD reads (about 3.75 s) and ignores the JBD app key frame (no 7B
-start); a Daly module on the FF00 fallback layout pays the two unanswered KS reads. Choosing the KS
-type in the connect screen skips the other probes.
+`ks-ble` is not verified with real devices yet, so since 0.1.9 it is registered after the verified
+FF00 drivers (`jbd`, the Daly balancer and the Daly BMS drivers) and before Seplos, BLUETTI and
+Marstek. A JBD answers its own probe in about 0.25 s; an unnamed KS module sits through the
+unanswered JBD reads (about 3.75 s, it ignores the JBD app key frame: no 7B start) and the
+unanswered Daly reads (read only D2 and A5 requests, no 7B start either) before its own probe. A
+Daly module on the FF00 fallback layout no longer pays the two KS reads. Up to 0.1.8 `ks-ble` sat
+right after `jbd`. Choosing the KS type in the connect screen skips the other probes.
 
 ## 7. Open questions
 

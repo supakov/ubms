@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProtocolLog, fromHex, hex } from '@ubms/transport';
+import { ProtocolLog, canonicalUuid, fromHex, hex } from '@ubms/transport';
 import { BmsSession, DriverRegistry, validateAll } from '@ubms/bms-core';
 import {
   KS_VENDOR,
@@ -383,8 +383,11 @@ test('session: a "type 2" board answers the status at 0x61', async () => {
 });
 
 test('detection: the full registry finds a KS module on FF00 and still gives a JBD to the JBD driver', async () => {
-  const jbdIndex = drivers.indexOf(jbdDefinition);
-  assert.equal(drivers[jbdIndex + 1], ksDefinition, 'ks-ble right after jbd');
+  // Not verified with real devices: the first FF00 driver after the verified JBD and Daly drivers.
+  const ff00 = drivers.filter((d) => d.links.ble?.profiles.some((p) => canonicalUuid(p.service) === canonicalUuid(0xff00)));
+  const ks = ff00.indexOf(ksDefinition);
+  assert.ok(ks > ff00.indexOf(jbdDefinition) && ff00.slice(0, ks).every((d) => d.verified), ff00.map((d) => d.id).join(', '));
+  assert.ok(ff00.slice(ks + 1).every((d) => !d.verified));
   {
     const log = new ProtocolLog();
     const session = new BmsSession({ registry: new DriverRegistry(drivers), log, pollIntervalMs: 500 });

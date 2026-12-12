@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Version branches (v0.1.9 and so on) collect the work for the next release, see docs/development.md.
+    branches: [main, 'v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
 
 permissions:

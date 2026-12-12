@@ -17,12 +17,14 @@ Rules:
 - Use full `https://github.com/supakov/ubms/...` URLs for links. Relative links would be dead on
   the release page, so `scripts/release.mjs` rejects them.
 - End with the link to the full changelog (`compare/v<previous>...v<version>`).
-- The file of the next version collects the changes while they land on `main`; it is complete
-  when the release is tagged. `npm test` fails when the file of the current version
+- The file of the next version is the first change on its version branch (for example `v0.1.9`,
+  see [docs/development.md](../development.md)) and collects the changes as they land there; it is
+  complete when the release is tagged. `npm test` fails when the file of the current version
   (`package.json`) is missing, so a release cannot start without notes.
 
 | Version | Notes |
 | --- | --- |
+| 0.1.9 (next release) | [0.1.9.md](0.1.9.md) |
 | 0.1.8 | [0.1.8.md](0.1.8.md) |
 | 0.1.7 | [0.1.7.md](0.1.7.md) |
 | 0.1.6 | [0.1.6.md](0.1.6.md) |

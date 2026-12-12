@@ -105,18 +105,24 @@ The desktop app also loads drivers from plugins without a new build: one `.js` f
   `scripts/test/version.test.js` fails when they differ.
 - Every build shows its version, commit and date under More, About (the commit links to GitHub;
   a build from uncommitted changes shows the short hash with `-dirty`). Protocol log exports carry
-  the same data. About also links to the GitHub release of that version (its notes) and, in the
-  browser builds, straight to its files (exe, msi, portable exe, dmg, deb, rpm, AppImage, apk,
+  the same data. About also links to the GitHub release of that version (its notes) and
+  straight to its files (exe, msi, portable exe, dmg, deb, rpm, AppImage, apk,
   ubms.html). The names come from `apps/web/src/release.js`.
+- Work on the next version happens on a branch named after it, for example `v0.1.9`, created from
+  `main` after the previous release. `main` stays untouched until that version is released. The
+  first commit of the branch starts the release notes, and every change on the branch adds its
+  lines there. Pushes to a version branch run CI, Desktop and Android as pushes to `main` do.
 - Release notes: `docs/releases/<version>.md`, one file per version, see
-  [docs/releases/README.md](releases/README.md). The file of the next version collects the changes
-  while they land on `main`.
+  [docs/releases/README.md](releases/README.md).
 - Releases and tags are made only on request. Steps:
-  1. Complete `docs/releases/0.1.N.md`, run `node scripts/set-version.mjs 0.1.N`, commit
-     "Release 0.1.N", push to main and wait for green CI and Desktop runs. `npm test` fails when
-     the notes of the version in `package.json` are missing.
-  2. `git tag v0.1.N && git push origin v0.1.N`.
-  3. The workflow "Release" checks that the tag matches the version and that the notes exist, runs
+  1. On the version branch: complete `docs/releases/0.1.N.md`, run
+     `node scripts/set-version.mjs 0.1.N`, commit "Release 0.1.N", push and wait for green CI and
+     Desktop runs. `npm test` fails when the notes of the version in `package.json` are missing.
+  2. Merge the branch into `main` and push `main`. Then delete the branch `v0.1.N` on GitHub and
+     locally: the tag gets the same name, and with both refs `git push origin v0.1.N` fails and a
+     checkout of `v0.1.N` (the rebuild of a tag from the Actions tab) may take the branch.
+  3. `git tag v0.1.N && git push origin refs/tags/v0.1.N`.
+  4. The workflow "Release" checks that the tag matches the version and that the notes exist, runs
      the tests and the smoke test, builds `ubms.html` and the installers (Windows NSIS, MSI and
      portable exe; Linux deb, rpm and AppImage; macOS universal dmg) and the Android apk, checks
      that every file linked from About was built (`node scripts/release.mjs files`), and publishes
@@ -125,7 +131,7 @@ The desktop app also loads drivers from plugins without a new build: one `.js` f
      rebuild an existing tag from the Actions tab; for a release that already exists it replaces
      the files and the text. Tags from before `docs/releases` keep their generated text.
 - Without a release, the workflows "CI" (ubms.html) and "Desktop" (installers) keep the files of
-  every push to main as artifacts for 90 days.
+  every push to `main` or a version branch as artifacts for 90 days.
 - The web app is deployed from `main` by Vercel (project `ubms-html`, output `dist`) to
   https://ubms-html.vercel.app. The service worker loads the page from the network first, so a new
   deployment shows on the next load; it falls back to the cached copy offline.
